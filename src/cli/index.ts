@@ -350,7 +350,11 @@ program
   .option("-n, --limit <n>", "max results", "20")
   .option("--json", "emit raw JSON array of SearchHit objects")
   .action(async (query: string[], opts: { limit: string; json?: boolean }) => {
-    const hits = await searchNotes(query.join(" "), Number(opts.limit) || 20);
+    const limit = Number(opts.limit);
+    if (!/^\d+$/.test(opts.limit) || !Number.isSafeInteger(limit) || limit < 1) {
+      fail("--limit must be a positive integer");
+    }
+    const hits = await searchNotes(query.join(" "), limit);
 
     if (opts.json) {
       process.stdout.write(JSON.stringify(hits, null, 2) + "\n");
