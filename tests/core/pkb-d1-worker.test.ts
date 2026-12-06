@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import worker, { type Env } from "../../integrations/cloudflare/worker";
+const origin="https://pkb.example.test";
+const code="a".repeat(48), password="synthetic-test-unique-password-42";
+function fixture() {
+  const sqlite=new DatabaseSync(":memory:");
+  for(const f of ["0001_pkb_markdown.sql","0002_pkb_owner.sql"]) sqlite.exec(readFileSync(new URL("../../integrations/cloudflare/migrations/"+f,import.meta.url),"utf8"));
+  const env:Env={PKB_ORIGIN:origin,PKB_SETUP_HASH:createHash("sha256").update(code).digest("hex"),PKB_SETUP_UNTIL:String(Math.floor(Date.now()/1000)+3600),DB:{
+    prepare(sql) {
+      const stmt=sqlite.prepare(sql);
+      const b=(...args:(string|number)[])=>({bind:b,async first<T>(){return (stmt.get(...args)??null) as T|null;},async all<T>(){return {results:stmt.all(...args) as T[]};}});
+      return b();
+    }
+  }};
+  return {sqlite,env};
+}
+function get(path:string, cookie?:string) {return new Request(origin+path,{headers:cookie?{Cookie:cookie}:{}});}
+function post(path:string, body:Record<string,string>, cookie?:string, from=origin) {return new Request(origin+path,{method:"POST",headers:{Origin:from,...(cookie?{Cookie:cookie}:{})},body:new URLSearchParams(body)});}
+test("Worker protects notes, provisions a single owner, and persists private Markdown with history",async t=>{
+  const {sqlite,env}=fixture();t.after(()=>sqlite.close());const run=(r:Request)=>worker.fetch(r,env);
+  assert.deepEqual(await (await run(get("/api/health"))).json(),{ok:true,app:"pkb",storage:"d1"});
+  assert.equal((await run(get("/workspace"))).headers.get("location"),"/login");
+  const d={project:"atlas",kind:"note",path:"review.md",markdown:"# Local verification <script>test</script>",revision:"0"};
+  assert.equal((await run(post("/documents",d))).status,401);
+  assert.match(await (await run(post("/auth/setup",{code:"z".repeat(48),password}))).text(),/Invalid setup code/);
+  const setup=await run(post("/auth/setup",{code,password}));
+  assert.equal(setup.status,303);
+  const cookie=setup.headers.get("set-cookie")?.split(";")[0];
+  assert.ok(cookie);
+  assert.match(setup.headers.get("set-cookie")!,/Secure; HttpOnly; SameSite=Strict/);
+  assert.equal((await run(post("/auth/setup",{code,password}))).status,409);
+  assert.equal((await run(post("/documents",d,cookie,"https://untrusted.invalid"))).status,403);
+  assert.equal((await run(post("/documents",d,cookie))).status,303);
+  const read="/workspace?project=atlas&kind=note&path=review.md";
+  const ui=await (await run(get(read,cookie))).text();
+  assert.match(ui,/Local verification &lt;script&gt;test/);
+  assert.doesNotMatch(ui,/<script>test/);
+  assert.equal((await run(post("/documents",d,cookie))).status,409);
+  assert.equal((await run(post("/documents",{...d,revision:"1",markdown:"# Second"},cookie))).status,303);
+  const exportFile=await run(get("/markdown?project=atlas&kind=note&path=review.md",cookie));
+  assert.equal(await exportFile.text(),"# Second");
+  assert.match(exportFile.headers.get("Content-Disposition")!,/attachment/);
+  assert.match(await (await run(get("/revision?project=atlas&kind=note&path=review.md&revision=1",cookie))).text(),/Local verification/);
+  assert.equal((await run(get("/markdown?project=other&kind=note&path=review.md",cookie))).status,404);
+  assert.equal((await run(post("/auth/logout",{},cookie))).status,303);
+  assert.equal((await run(get(read,cookie))).headers.get("location"),"/login");
+  assert.equal((await run(post("/auth/login",{password}))).status,303);
+});
+test("expired or unconfigured setup is closed and other origins are rejected",async t=>{
+  const {sqlite,env}=fixture();t.after(()=>sqlite.close());env.PKB_SETUP_UNTIL="not-a-date";
+  assert.equal((await worker.fetch(post("/auth/setup",{code,password}),env)).status,403);
+  assert.equal((await worker.fetch(new Request("https://another.example.test/api/health"),env)).status,404);
+});

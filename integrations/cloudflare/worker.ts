@@ -1,0 +1,189 @@
+import { D1MarkdownStore, type DocumentDb, type Document, type DocumentKind } from "./d1-markdown.js";
+
+export type Env = {
+  DB: DocumentDb;
+  PKB_ORIGIN: string;
+  PKB_SETUP_HASH: string;
+  PKB_SETUP_UNTIL: string;
+};
+
+const cookieName = "__Host-pkb";
+const ttl = 8 * 60 * 60;
+const encoder = new TextEncoder();
+const hex = (bytes: Uint8Array) => [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
+const random = () => hex(crypto.getRandomValues(new Uint8Array(32)));
+const digest = async (text: string) => hex(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(text))));
+const seconds = () => Math.floor(Date.now() / 1000);
+const equal = (a: string, b: string) => {
+  if (a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+};
+const kindName: Record<DocumentKind, string> = {note:"Notes",memory:"Memory",soul:"Souls"};
+const headers = {
+  "Cache-Control":"no-store",
+  "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+  "X-Content-Type-Options":"nosniff", "X-Frame-Options":"DENY", "Referrer-Policy":"no-referrer",
+};
+function respond(body: BodyInit | null, status = 200, extra: Record<string,string> = {}) {
+  return new Response(body, {status, headers:{...headers,...extra}});
+}
+function json(value: unknown, status = 200) {
+  return respond(JSON.stringify(value),status,{"Content-Type":"application/json; charset=utf-8"});
+}
+const escape = (s: string) => s.replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c] ?? c));
+function go(location: string, cookie?: string) { return respond(null,303,{Location:location,...(cookie?{"Set-Cookie":cookie}:{})}); }
+function makeCookie(token: string, age = ttl) {
+  return cookieName+"="+token+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="+age;
+}
+function getToken(r: Request) { return (r.headers.get("cookie")??"").split(/;\s*/).find(c=>c.startsWith(cookieName+"="))?.slice(cookieName.length+1)??""; }
+
+async function passwordVerifier(password: string,salt: string) {
+  const material = await crypto.subtle.importKey("raw",encoder.encode(password),"PBKDF2",false,["deriveBits"]);
+  return hex(new Uint8Array(await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",iterations:100000,salt:encoder.encode(salt)},material,256)));
+}
+function owner(db: DocumentDb) {
+  return db.prepare("SELECT salt, verifier FROM pkb_owner WHERE id=1").first<{salt:string;verifier:string}>();
+}
+async function valid(r:Request,db:DocumentDb) {
+  const t=getToken(r);
+  return /^[a-f0-9]{64}$/.test(t) && Boolean(await db.prepare("SELECT expires_at FROM pkb_sessions WHERE token_hash=? AND expires_at>?").bind(await digest(t),seconds()).first());
+}
+async function loginSession(db:DocumentDb) {
+  const t=random(), now=seconds();
+  await db.prepare("DELETE FROM pkb_sessions WHERE expires_at<=?").bind(now).all();
+  await db.prepare("INSERT INTO pkb_sessions(token_hash,expires_at) VALUES(?,?)").bind(await digest(t),now+ttl).all();
+  return go("/workspace",makeCookie(t));
+}
+async function allowAttempt(db:DocumentDb) {
+  const now=seconds(), threshold=now-300;
+  return Boolean(await db.prepare("INSERT INTO pkb_signin_limit (id,started_at,hits) VALUES(1,?,1) "+
+    "ON CONFLICT(id) DO UPDATE SET started_at=CASE WHEN started_at<=? THEN excluded.started_at ELSE started_at END, "+
+    "hits=CASE WHEN started_at<=? THEN 1 ELSE hits+1 END WHERE started_at<=? OR hits<8 RETURNING hits")
+    .bind(now,threshold,threshold,threshold).first());
+}
+async function form(r:Request) {
+  if (!(r.headers.get("content-type")??"").startsWith("application/x-www-form-urlencoded") || !r.body) throw new Error("Unsupported form.");
+  const reader=r.body.getReader(), decoder=new TextDecoder(); let bytes=0, text="";
+  try {
+    for(;;){const data=await reader.read();if(data.done)break;bytes+=data.value.length;if(bytes>410000){await reader.cancel();throw new Error("Form is too large.");}text+=decoder.decode(data.value,{stream:true});}
+    return new URLSearchParams(text+decoder.decode());
+  } finally {reader.releaseLock();}
+}
+function page(title:string,body:string,status=200) {
+  return respond(`<!doctype html><html lang="en"><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>${escape(title)} · PKB</title><style>
+:root{color-scheme:dark;--bg:#08111e;--card:#101d2f;--edge:#2b4357;--text:#f1f7ff;--muted:#b4c6d8;--link:#7fe5ca}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 78% 0,#123a40 0,transparent 35rem),var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}main{max-width:1120px;margin:auto;padding:clamp(18px,5vw,54px)}h1{font-size:clamp(32px,7vw,60px);letter-spacing:-.055em;margin:0}h2{font-size:1.15rem}p{margin:.5em 0}.eyebrow{color:var(--link);letter-spacing:.16em;font-size:.71rem;font-weight:750;text-transform:uppercase}.muted{color:var(--muted)}a{color:var(--link)}nav,.row,.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}nav{margin:20px 0}.chip,button{background:#183744;color:var(--text);text-decoration:none;padding:8px 12px;border:1px solid var(--edge);border-radius:10px;font:inherit}button{cursor:pointer}a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--link);outline-offset:3px}.grid{display:grid;grid-template-columns:minmax(180px,1fr) minmax(0,2fr);gap:14px}.panel{border:1px solid var(--edge);border-radius:18px;background:var(--card);padding:clamp(12px,3vw,22px);min-width:0}.login{max-width:480px;margin:12vh auto 0}label{display:grid;gap:5px;margin:.6em 0}input,textarea,select{background:#081522;color:var(--text);border:1px solid var(--edge);border-radius:8px;padding:9px;font:inherit;max-width:100%;width:100%}textarea{font-family:ui-monospace,monospace;min-height:13rem}ul{padding-left:20px}.docs li{padding:4px 0;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}.spacer{flex:1}.error{color:#ffb6a7}@media(max-width:680px){.grid{grid-template-columns:1fr}.login{margin-top:3vh}}
+</style></head><body><main>${body}</main></body></html>`,status,{"Content-Type":"text/html; charset=utf-8"});
+}
+function loginPage(setup:boolean, error="") {
+  return page(setup?"Owner setup":"Sign in",`<section class=panel style="max-width:490px;margin:10vh auto"><p class=eyebrow>Personal Knowledge Base</p><h1>${setup?"Owner setup":"Sign in"}</h1><p class=muted>Private PKB workspace on Cloudflare.</p>${error?`<p role=alert class=error>${escape(error)}</p>`:""}<form method=post action="/auth/${setup?"setup":"login"}">${setup?'<label>One-time setup code<input name=code required autocomplete=off maxlength=64></label>':""}<label>${setup?"Choose a unique password (20+ characters)":"Owner password"}<input name=password type=password required minlength=20 maxlength=256 autocomplete="${setup?"new-password":"current-password"}"></label><button>${setup?"Create owner login":"Sign in"}</button></form></section>`);
+}
+function project(s:string) { return /^[a-z0-9][a-z0-9-]{0,63}$/.test(s); }
+function kind(s:string): s is DocumentKind { return s==="note" || s==="memory" || s==="soul"; }
+function workspaceUrl(project:string,kind:DocumentKind,doc?:string) {
+  const q=new URLSearchParams({project,kind}); if(doc)q.set("path",doc); return "/workspace?"+q;
+}
+const hidden = (name:string,value:string) => `<input type=hidden name="${name}" value="${escape(value)}">`;
+function title(doc:Document) {return doc.markdown.match(/^#\s+(.+)$/m)?.[1].slice(0,100)??doc.path;}
+function linkList(project:string, docs:Document[]) {
+  const clean=(s:string)=>s.replace(/\.md$/i,"").replace(/^\//,"").toLowerCase();
+  const known=new Map(docs.map(n=>[clean(n.path),n.path]));
+  const groups=new Map<string,string[]>();
+  for(const d of docs) {
+    const targets=[...new Set([...d.markdown.matchAll(/\[\[([^\]\n]{1,240})\]\]/g)].map(m=>known.get(clean(m[1].split(/[|#]/)[0]))).filter((x):x is string=>Boolean(x)&&x!==d.path))];
+    if(targets.length) groups.set(d.path,targets);
+  }
+  return groups.size?`<ul>${[...groups].map(([a,bs])=>`<li><a href="${escape(workspaceUrl(project,"note",a))}">${escape(a)}</a> → ${bs.map(b=>`<a href="${escape(workspaceUrl(project,"note",b))}">${escape(b)}</a>`).join(", ")}</li>`).join("")}</ul>`:"<p class=muted>No links found on this page. Use [[note-path]] in Markdown.</p>";
+}
+async function workspace(env:Env,url:URL) {
+  const p=url.searchParams.get("project")??"personal", rawKind=url.searchParams.get("kind")??"note";
+  if(!project(p)||!kind(rawKind))return respond("Invalid project or document type.",400);
+  const k=rawKind, selected=url.searchParams.get("path"), after=url.searchParams.get("after")??undefined, q=(url.searchParams.get("q")??"").slice(0,120);
+  const store=new D1MarkdownStore(env.DB);
+  const data=await store.exportPage(p,k,{after});
+  const doc=selected ? await store.read({project:p,kind:k,path:selected}) : null;
+  if(selected&&!doc)return respond("Document not found.",404);
+  const list=q?data.documents.filter(d=>[d.path,d.markdown].some(x=>x.toLowerCase().includes(q.toLowerCase()))):data.documents;
+  const count=await env.DB.prepare("SELECT count(*) AS total FROM pkb_documents WHERE project=? AND kind=?").bind(p,k).first<{total:number}>();
+  const nav=(Object.keys(kindName) as DocumentKind[]).map(t=>`<a class=chip href="${escape(workspaceUrl(p,t))}"${t===k?' aria-current=page':""}>${kindName[t]}</a>`).join("");
+  const next=data.next?workspaceUrl(p,k)+"&"+new URLSearchParams({after:data.next,...(q?{q}:{})}):"";
+  const body=`<p class=eyebrow>PKB / Cloudflare workspace</p><div class=row><h1>Command Center</h1><span class=spacer></span><form method=post action=/auth/logout><button>Sign out</button></form></div><p class=muted>Markdown vault on D1 · project ${escape(p)}</p><nav>${nav}</nav>
+<div class=grid><section class=panel><form method=get action=/workspace>${hidden("kind",k)}<label>Project slug<input name=project value="${escape(p)}" required maxlength=64></label><button>Open project</button></form><hr>
+<h2>${kindName[k]} (${count?.total??0})</h2><form method=get action=/workspace>${hidden("project",p)}${hidden("kind",k)}<label>Find on this page<input type=search name=q value="${escape(q)}" maxlength=120></label><button>Find</button></form><ul class=docs>${list.map(d=>`<li><a href="${escape(workspaceUrl(p,k,d.path))}">${escape(title(d))}</a></li>`).join("")||"<li>No documents on this page.</li>"}</ul>${next?`<p><a href="${escape(next)}">Next page →</a></p>`:""}<a href="${escape(workspaceUrl(p,k))}">New ${k}</a></section>
+<section class=panel><h2>${doc?escape(title(doc)):"Create "+k}</h2>${doc?`<p class=muted>Revision ${doc.revision} · <a href="/markdown?${escape(new URLSearchParams({project:p,kind:k,path:doc.path}).toString())}">Download Markdown</a></p>`:""}<form method=post action=/documents>${hidden("project",p)}${hidden("kind",k)}${hidden("revision",String(doc?.revision??0))}<label>Markdown path<input name=path required maxlength=240 value="${escape(doc?.path??"")}" placeholder="example.md"${doc?" readonly":""}></label><label>Markdown<textarea name=markdown>${escape(doc?.markdown??"")}</textarea></label><button>Save ${k}</button></form>${doc&&doc.revision>1?`<p><a href="/revision?${escape(new URLSearchParams({project:p,kind:k,path:doc.path,revision:String(doc.revision-1)}).toString())}">View previous revision</a></p>`:""}</section></div>
+${k==="note"?`<section class=panel style="margin-top:14px"><h2>Note relationships on this page</h2>${linkList(p,data.documents)}</section>`:""}`;
+  return page("Workspace",body);
+}
+
+export default {
+  async fetch(r:Request,env:Env) {
+    try {
+      const u=new URL(r.url);
+      if(!env.PKB_ORIGIN || u.origin!==env.PKB_ORIGIN) return respond("Not found",404);
+      if(r.method!=="GET" && r.method!=="POST")return respond("Method not allowed.",405);
+      if(r.method==="POST"&&r.headers.get("Origin")!==env.PKB_ORIGIN)return json({error:"Request origin not allowed."},403);
+      const db=env.DB, store=new D1MarkdownStore(db);
+      if(r.method==="GET"&&u.pathname==="/api/health") {
+        await db.prepare("SELECT id FROM pkb_owner WHERE id=1").first();
+        return json({ok:true,app:"pkb",storage:"d1"});
+      }
+      if(r.method==="GET"&&(u.pathname==="/login"||u.pathname==="/setup")) {
+        if(await valid(r,db))return go("/workspace");
+        const exists=await owner(db);
+        if(!exists && !(Number(env.PKB_SETUP_UNTIL)>seconds())) return page("Owner setup closed","<h1>Owner setup is not enabled</h1><p>Ask the operator for a fresh setup code.</p>",503);
+        return loginPage(!exists);
+      }
+      if(r.method==="POST"&&u.pathname==="/auth/setup") {
+        if(!(Number(env.PKB_SETUP_UNTIL)>seconds())||!(/^[a-f0-9]{64}$/.test(env.PKB_SETUP_HASH)))return respond("Owner setup is closed.",403);
+        const f=await form(r), code=f.get("code")??"", password=f.get("password")??"";
+        if(await owner(db))return respond("Owner setup is already complete.",409);
+        if(code.length!==48||!equal(await digest(code),env.PKB_SETUP_HASH))return loginPage(true,"Invalid setup code.");
+        if(password.length<20||password.length>256)return loginPage(true,"Choose a password between 20 and 256 characters.");
+        const salt=random(), verifier=await passwordVerifier(password,salt);
+        const created=await db.prepare("INSERT INTO pkb_owner(id,salt,verifier) VALUES(1,?,?) ON CONFLICT(id) DO NOTHING RETURNING id").bind(salt,verifier).first();
+        return created?await loginSession(db):respond("Owner setup is already complete.",409);
+      }
+      if(r.method==="POST"&&u.pathname==="/auth/login") {
+        const f=await form(r), row=await owner(db), password=f.get("password")??"";
+        if(!row)return go("/setup");
+        if(!await allowAttempt(db))return respond("Too many attempts. Try again in five minutes.",429,{"Retry-After":"300"});
+        if(password.length<20||password.length>256||!equal(await passwordVerifier(password,row.salt),row.verifier))return loginPage(false,"Incorrect password.");
+        await db.prepare("DELETE FROM pkb_signin_limit WHERE id=1").all();
+        return await loginSession(db);
+      }
+      if(!await valid(r,db))return u.pathname.startsWith("/api/")||r.method==="POST"?json({error:"Sign in required."},401):go("/login");
+      if(r.method==="POST"&&u.pathname==="/auth/logout") {
+        await db.prepare("DELETE FROM pkb_sessions WHERE token_hash=?").bind(await digest(getToken(r))).all();
+        return go("/login",makeCookie("",0));
+      }
+      if(r.method==="GET"&&(u.pathname==="/"||u.pathname==="/workspace"))return await workspace(env,u);
+      if(r.method==="POST"&&u.pathname==="/documents") {
+        const f=await form(r), values={project:f.get("project")??"",kind:f.get("kind")??"",path:f.get("path")??""};
+        if(!kind(values.kind)||!project(values.project)||!/^\d{1,12}$/.test(f.get("revision")??""))return respond("Invalid document.",400);
+        try {
+          await store.save({...values,kind:values.kind},f.get("markdown")??"",Number(f.get("revision")));
+        } catch(error) {
+          if(error instanceof Error && error.message.startsWith("Revision conflict")) {
+            return page("Revision conflict","<h1>Another edit was saved first</h1><p>Go back and copy your changes, then refresh the note.</p>",409);
+          }
+          if(error instanceof Error && /Invalid portable Markdown path|Markdown exceeds/.test(error.message))return respond(error.message,400);
+          throw error;
+        }
+        return go(workspaceUrl(values.project,values.kind,values.path));
+      }
+      if(r.method==="GET"&&(u.pathname==="/markdown"||u.pathname==="/revision")) {
+        const k=u.searchParams.get("kind")??"", p=u.searchParams.get("project")??"", file=u.searchParams.get("path")??"";
+        if(!kind(k)||!project(p))return respond("Invalid document.",400);
+        const key={kind:k,project:p,path:file};
+        const row=u.pathname==="/markdown"?await store.read(key):await store.readRevision(key,Number(u.searchParams.get("revision")));
+        if(!row)return respond("Document not found.",404);
+        if(u.pathname==="/markdown")return respond(row.markdown,200,{"Content-Type":"text/markdown; charset=utf-8","Content-Disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(file.split("/").at(-1)!)});
+        return page("Revision","<h1>Revision "+row.revision+"</h1><pre>"+escape(row.markdown)+"</pre>");
+      }
+      return respond("Not found",404);
+    } catch {
+      return json({error:"PKB could not complete this request."},500);
+    }
+  }
+};
