@@ -13,6 +13,8 @@ Do not run these migrations against another application's database.
 - Project-wide search across Notes, Memory and Souls.
 - Owner-only Capture Inbox: review project-scoped drafts before they become
   sourced Memory records. Rejecting never creates a Memory document.
+- Manual Agent context handoff export and draft import; review before sharing.
+- Walk older/newer versions from Revision history on any Markdown document.
 - No vault data is visible to anonymous visitors. Health reports only whether
   the D1 binding is operational. Forms require the exact configured origin.
 
@@ -40,6 +42,22 @@ use access controls and D1 backups appropriate for your data.
 The test suite uses the real SQL against local SQLite through a D1-shaped
 test adapter. For a deployment also verify D1 health, owner sign-in/sign-out,
 a private Markdown write/read round trip, and rejection of anonymous requests.
+
+### Opt-in agent handoff
+
+From **Agent context**, download only this project's `latest-handoff.md` and,
+optionally, one explicitly selected Soul. The owner downloads a
+`pkb-handoff-v1` JSON packet with the Markdown and the exact revision of
+each document; nothing is sent to an agent by the Worker.
+
+An agent can produce a small JSON draft to be pasted into **Agent context**:
+
+```json
+{"format":"pkb-capture-v1","project":"sample","title":"What changed","markdown":"Verified the preview build.","source":"https://example.test/build"}
+```
+
+The packet project must match the open project. A pasted packet never goes
+straight into Memory; the owner must review it in Capture Inbox.
 
 ### Check before upgrading a live vault
 

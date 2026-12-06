@@ -91,6 +91,7 @@ function loginPage(setup:boolean, error="") {
 }
 function project(s:string) { return /^[a-z0-9][a-z0-9-]{0,63}$/.test(s); }
 function kind(s:string): s is DocumentKind { return s==="note" || s==="memory" || s==="soul"; }
+function historyUrl(p:string,k:DocumentKind,path:string,revision:number) { return "/revision?"+new URLSearchParams({project:p,kind:k,path,revision:String(revision)}); }
 function workspaceUrl(project:string,kind:DocumentKind,doc?:string) {
   const q=new URLSearchParams({project,kind}); if(doc)q.set("path",doc); return "/workspace?"+q;
 }
@@ -278,6 +279,43 @@ function captureSource(raw:string) {
     return url.protocol==="https:"&&!url.username&&!url.password&&url.href.length<=800 ? url.href : null;
   } catch { return null; }
 }
+
+function capturedFields(form:URLSearchParams,p:string) {
+  let title=form.get("title")??"", body=form.get("body")??"", source=form.get("source")??"";
+  const raw=form.get("packet");
+  if(raw!==null) {
+    if(!raw.trim()||encoder.encode(raw).length>32000) return null;
+    try {
+      const packet=JSON.parse(raw);
+      if(!packet || packet.format!=="pkb-capture-v1" || packet.project!==p ||
+         typeof packet.title!=="string" || typeof packet.markdown!=="string" ||
+         (packet.source!==undefined && typeof packet.source!=="string")) return null;
+      title=packet.title;
+      body=packet.markdown;
+      source=packet.source??"";
+    } catch { return null; }
+  }
+  title=title.trim();
+  const safeSource=captureSource(source.trim());
+  if(!title||title.length>120||/[\u0000-\u001f\u007f]/.test(title)||!body.trim()||
+      encoder.encode(body).length>16384||safeSource===null) return null;
+  return {title,body,source:safeSource};
+}
+const agentContextUrl = (p:string) => "/agent-context?"+new URLSearchParams({project:p});
+async function agentContextPage(store:D1MarkdownStore,p:string) {
+  const [handoff,souls]=await Promise.all([
+    store.read({project:p,kind:"memory",path:"latest-handoff.md"}),
+    store.exportPage(p,"soul"),
+  ]);
+  return page("Agent context",`<p class=eyebrow>PKB / Project memory</p><h1>Agent context</h1>
+    <p class=muted>Active project: ${escape(p)}. Nothing is sent to an agent automatically.</p>
+    <nav><a class=chip href="${escape(workspaceUrl(p,"memory"))}">Memory</a><a class=chip href="${escape(captureUrl(p))}">Capture inbox</a></nav>
+    <section class=panel><h2>Export a handoff</h2>${handoff?"<p>This private download includes <code>latest-handoff.md</code> and only the Soul you select below. Review before sharing.</p>":`<p><a href="${escape(workspaceUrl(p,"memory"))}">Create <code>latest-handoff.md</code> in Memory first.</a></p>`}
+    ${handoff?`<form method=get action="/agent-context/export">${hidden("project",p)}<label>Include a Soul (optional)<select name=soul><option value="">No Soul</option>${souls.documents.map(d=>`<option value="${escape(d.path)}">${escape(title(d))}</option>`).join("")}</select></label><button>Download context JSON</button></form>`:""}</section>
+    <section class=panel style="margin-top:12px"><h2>Import an agent capture draft</h2><p>Paste a <code>pkb-capture-v1</code> JSON object for this project. Review it in Capture Inbox before it reaches Memory.</p>
+    <form method=post action="/capture">${hidden("project",p)}<label>Capture JSON<textarea name=packet required maxlength=32000 placeholder="${escape(JSON.stringify({format:"pkb-capture-v1",project:p,title:"Summary",markdown:"What changed and why",source:"https://example.test/source"}))}"></textarea></label><button>Import as draft</button></form></section>`);
+}
+
 async function capturePage(env:Env,p:string) {
   const {results}=await env.DB.prepare("SELECT id,title,body,source,created_at FROM pkb_capture_drafts "+
     "WHERE project=? AND status='pending' ORDER BY created_at,id LIMIT 21").bind(p).all<CaptureDraft>();
@@ -320,10 +358,10 @@ async function workspace(env:Env,url:URL) {
   const next=data.next?workspaceUrl(p,k)+"&"+new URLSearchParams({after:data.next,...(q?{q}:{})}):"";
   const incoming = k==="note"&&doc ? await backlinks(env,p,doc.path) : null;
   const incomingPanel = incoming ? `<section class=panel style="margin-top:14px"><h2>Backlinks</h2>${incoming.matched.length?"<ul class=docs>"+incoming.matched.map(source=>`<li><a href="${escape(workspaceUrl(p,"note",source.path))}">${escape(source.path)}</a></li>`).join("")+"</ul>":"<p class=muted>No incoming note links found.</p>"}${incoming.partial?"<p class=muted>Some links may be omitted: this check scans up to 64 candidate notes and the first 32,768 characters of each.</p>":""}</section>`:"";
-  const body=`<p class=eyebrow>PKB / Cloudflare workspace</p><div class=row><h1>Command Center</h1><span class=spacer></span><form method=post action=/auth/logout><button>Sign out</button></form></div><p class=muted>Active project: ${escape(p)}</p>${projectCards?`<section class=projects aria-label="Project switcher"><p class=eyebrow>Switch project</p><nav>${projectCards}</nav></section>`:""}<nav aria-label="Project sections">${shortcuts}<a class=chip href="${escape(graphUrl(p))}">Project graph</a><a class=chip href="${escape(captureUrl(p))}">Capture inbox</a>${nav}</nav>
+  const body=`<p class=eyebrow>PKB / Cloudflare workspace</p><div class=row><h1>Command Center</h1><span class=spacer></span><form method=post action=/auth/logout><button>Sign out</button></form></div><p class=muted>Active project: ${escape(p)}</p>${projectCards?`<section class=projects aria-label="Project switcher"><p class=eyebrow>Switch project</p><nav>${projectCards}</nav></section>`:""}<nav aria-label="Project sections">${shortcuts}<a class=chip href="${escape(graphUrl(p))}">Project graph</a><a class=chip href="${escape(captureUrl(p))}">Capture inbox</a><a class=chip href="${escape(agentContextUrl(p))}">Agent context</a>${nav}</nav>
 <div class=grid><section class=panel><form method=get action=/workspace>${hidden("kind",k)}<label>Open or create a project<input name=project value="${escape(p)}" required maxlength=64></label><button>Open project</button></form><hr>
 <h2>${q?"Project search results":kindName[k]+" ("+(count?.total??0)+")"}</h2><form method=get action=/workspace>${hidden("project",p)}${hidden("kind",k)}<label>Search project<input type=search name=q value="${escape(q)}" maxlength=120></label><button>Find</button></form><ul class=docs>${list.map(d=>`<li><a href="${escape(workspaceUrl(p,d.kind,d.path))}">${escape(title(d))}</a>${q?` <span class=muted>· ${kindName[d.kind]}</span>`:""}</li>`).join("")||(q?"<li>No matching documents in this project.</li>":"<li>No documents on this page.</li>")}</ul>${next?`<p><a href="${escape(next)}">Next page →</a></p>`:""}<a href="${escape(workspaceUrl(p,k))}">New ${k}</a></section>
-<section class=panel><h2>${doc?escape(title(doc)):"Create "+k}</h2>${doc?`<article class=reading aria-label="Read document">${markdownPreview(doc.markdown,p)}</article><details><summary>Edit Markdown</summary>`:""}${doc?`<p class=muted>Revision ${doc.revision} · <a href="/markdown?${escape(new URLSearchParams({project:p,kind:k,path:doc.path}).toString())}">Download Markdown</a></p>`:""}<form method=post action=/documents>${hidden("project",p)}${hidden("kind",k)}${hidden("revision",String(doc?.revision??0))}<label>Markdown path<input name=path required maxlength=240 value="${escape(doc?.path??"")}" placeholder="example.md"${doc?" readonly":""}></label><label>Markdown<textarea name=markdown>${escape(doc?.markdown??"")}</textarea></label><button>Save ${k}</button></form>${doc?"</details>":""}${doc&&doc.revision>1?`<p><a href="/revision?${escape(new URLSearchParams({project:p,kind:k,path:doc.path,revision:String(doc.revision-1)}).toString())}">View previous revision</a></p>`:""}</section></div>
+<section class=panel><h2>${doc?escape(title(doc)):"Create "+k}</h2>${doc?`<article class=reading aria-label="Read document">${markdownPreview(doc.markdown,p)}</article><details><summary>Edit Markdown</summary>`:""}${doc?`<p class=muted>Revision ${doc.revision} · <a href="/markdown?${escape(new URLSearchParams({project:p,kind:k,path:doc.path}).toString())}">Download Markdown</a></p>`:""}<form method=post action=/documents>${hidden("project",p)}${hidden("kind",k)}${hidden("revision",String(doc?.revision??0))}<label>Markdown path<input name=path required maxlength=240 value="${escape(doc?.path??"")}" placeholder="example.md"${doc?" readonly":""}></label><label>Markdown<textarea name=markdown>${escape(doc?.markdown??"")}</textarea></label><button>Save ${k}</button></form>${doc?"</details>":""}${doc&&doc.revision>1?`<p><a href="${escape(historyUrl(p,k,doc.path,doc.revision))}">Revision history</a></p>`:""}</section></div>
 ${incomingPanel}${k==="note"&&!doc&&!q?`<section class=panel style="margin-top:14px"><h2>Note relationships on this page</h2>${linkList(p,data.documents)}</section>`:""}`;
   return page("Workspace",body);
 }
@@ -372,6 +410,28 @@ export default {
       if(r.method==="GET"&&(u.pathname==="/"||u.pathname==="/workspace"))return await workspace(env,u);
       if(r.method==="GET"&&u.pathname==="/graph")return await graph(env,u);
 
+
+      if(r.method==="GET" && (u.pathname==="/agent-context"||u.pathname==="/agent-context/export")) {
+        const p=u.searchParams.get("project")??"personal";
+        if(!project(p)) return respond("Invalid project.",400);
+        if(u.pathname==="/agent-context") return await agentContextPage(store,p);
+        const handoff=await store.read({project:p,kind:"memory",path:"latest-handoff.md"});
+        if(!handoff) return respond("No latest-handoff.md in this project.",404);
+        const requested=u.searchParams.get("soul")??"";
+        let soul:Document|null=null;
+        if(requested) {
+          try { soul=await store.read({project:p,kind:"soul",path:requested}); }
+          catch (error) {
+            if(error instanceof Error && error.message==="Invalid portable Markdown path.") return respond(error.message,400);
+            throw error;
+          }
+          if(!soul) return respond("Soul not found in this project.",404);
+        }
+        const docs=(soul?[handoff,soul]:[handoff]).map(({kind,path,markdown,revision,updatedAt})=>({kind,path,markdown,revision,updatedAt}));
+        return respond(JSON.stringify({format:"pkb-handoff-v1",project:p,documents:docs},null,2)+"\n",200,
+          {"Content-Type":"application/json; charset=utf-8","Content-Disposition":`attachment; filename="${p}-handoff.json"`});
+      }
+
       if (u.pathname==="/capture" && r.method==="GET") {
         const p=u.searchParams.get("project")??"personal";
         return project(p) ? await capturePage(env,p) : respond("Invalid project.",400);
@@ -381,9 +441,9 @@ export default {
         if(!project(p)) return respond("Invalid project.",400);
         const now=new Date().toISOString();
         if(u.pathname==="/capture"){
-          const title=(f.get("title")??"").trim(), body=f.get("body")??"", source=captureSource((f.get("source")??"").trim());
-          if(!title||title.length>120||/[\u0000-\u001f\u007f]/.test(title)||!body.trim()||encoder.encode(body).length>16384||source===null)
-            return page("Invalid capture",`<h1>Invalid capture</h1><p>Use a title, up to 16 KiB of Markdown, and an optional HTTPS source link.</p><a href="${escape(captureUrl(p))}">Back to capture inbox</a>`,400);
+          const fields=capturedFields(f,p);
+          if(!fields)return page("Invalid capture",`<h1>Invalid capture</h1><p>Use a title and up to 16 KiB of Markdown with an optional HTTPS source. For JSON, use the pkb-capture-v1 format and match the active project.</p><a href="${escape(captureUrl(p))}">Capture inbox</a>`,400);
+          const {title,body,source}=fields;
           const id=random().slice(0,24);
           await db.prepare("INSERT INTO pkb_capture_drafts(project,id,title,body,source,created_at) VALUES(?,?,?,?,?,?)").bind(p,id,title,body,source,now).all();
           return go(captureUrl(p));
@@ -414,10 +474,16 @@ export default {
         const k=u.searchParams.get("kind")??"", p=u.searchParams.get("project")??"", file=u.searchParams.get("path")??"";
         if(!kind(k)||!project(p))return respond("Invalid document.",400);
         const key={kind:k,project:p,path:file};
-        const row=u.pathname==="/markdown"?await store.read(key):await store.readRevision(key,Number(u.searchParams.get("revision")));
+        const requestedRevision=Number(u.searchParams.get("revision"));
+        if(u.pathname==="/revision"&&(!Number.isSafeInteger(requestedRevision)||requestedRevision<1))return respond("Invalid revision.",400);
+        const row=u.pathname==="/markdown"?await store.read(key):await store.readRevision(key,requestedRevision);
         if(!row)return respond("Document not found.",404);
         if(u.pathname==="/markdown")return respond(row.markdown,200,{"Content-Type":"text/markdown; charset=utf-8","Content-Disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(file.split("/").at(-1)!)});
-        return page("Revision","<h1>Revision "+row.revision+"</h1><pre>"+escape(row.markdown)+"</pre>");
+        const current=await store.read(key);
+        const previous=row.revision>1 ? `<a class=chip href="${escape(historyUrl(p,k,file,row.revision-1))}">← Older</a>` : "";
+        const newer=current&&row.revision<current.revision ? `<a class=chip href="${escape(historyUrl(p,k,file,row.revision+1))}">Newer →</a>` : "";
+        return page("Revision history",`<p class=eyebrow>PKB / Revision history</p><h1>Revision ${row.revision} of ${current?.revision??row.revision}</h1><p>${escape(file)}</p>
+          <nav><a class=chip href="${escape(workspaceUrl(p,k,file))}">Current document</a>${previous}${newer}</nav><pre>${escape(row.markdown)}</pre>`);
       }
       return respond("Not found",404);
     } catch {

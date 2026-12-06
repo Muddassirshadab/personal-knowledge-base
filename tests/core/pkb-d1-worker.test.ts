@@ -58,6 +58,13 @@ test("Worker protects notes, provisions a single owner, and persists private Mar
   assert.match(exportFile.headers.get("Content-Disposition")!,/attachment/);
   assert.match(await (await run(get("/revision?project=atlas&kind=note&path=review.md&revision=1",cookie))).text(),/Local verification/);
   assert.equal((await run(get("/markdown?project=other&kind=note&path=review.md",cookie))).status,404);
+  const v2="/revision?project=atlas&kind=note&path=review.md&revision=2";
+  const latest = await (await run(get(v2,cookie))).text();
+  assert.match(latest,/Revision 2 of 2/);
+  assert.match(latest,/revision=1">← Older/);
+  const older = await (await run(get(v2.replace("revision=2","revision=1"),cookie))).text();
+  assert.match(older,/revision=2">Newer →/);
+  assert.equal((await run(get(v2.replace("revision=2","revision=bad"),cookie))).status,400);
   assert.equal((await run(post("/auth/logout",{},cookie))).status,303);
   assert.equal((await run(get(read,cookie))).headers.get("location"),"/login");
   assert.equal((await run(post("/auth/login",{password}))).status,303);
@@ -152,10 +159,42 @@ test("project capture is owner-only, stays out of Memory until review, and appro
   const memory=await run(get("/markdown?project=atlas&kind=memory&path=captures/"+id+".md",cookie));
   assert.equal(memory.status,200);
   assert.match(await memory.text(),/Source: https:\/\/example.test\/source/);
+  const history=await run(get("/revision?project=atlas&kind=memory&path=captures/"+id+".md&revision=1",cookie));
+  assert.equal(history.status,200);
+  assert.match(await history.text(),/Draft body &lt;script&gt;ignore/);
   assert.equal((await run(post("/capture/review",{project:"atlas",id,decision:"approved"},cookie))).status,404);
   const newDraft=await run(post("/capture",{...capture,title:"Discard this"},cookie));
   assert.equal(newDraft.status,303);
   const rejected=String(sqlite.prepare("SELECT id FROM pkb_capture_drafts WHERE status='pending'").get()?.id);
   assert.equal((await run(post("/capture/review",{project:"atlas",id:rejected,decision:"rejected"},cookie))).status,303);
   assert.equal((await run(get("/markdown?project=atlas&kind=memory&path=captures/"+rejected+".md",cookie))).status,404);
+});
+
+test("private agent context export is explicit and JSON import stays pending in its named project", async t=>{
+  const {sqlite,env}=fixture();t.after(()=>sqlite.close());const run=(r:Request)=>worker.fetch(r,env);
+  assert.equal((await run(get("/agent-context/export?project=atlas"))).status,303);
+  const setup=await run(post("/auth/setup",{code,password}));const cookie=setup.headers.get("set-cookie")?.split(";")[0];assert.ok(cookie);
+  const create=async (project:string,kind:string,path:string,markdown:string)=>{
+    assert.equal((await run(post("/documents",{project,kind,path,markdown,revision:"0"},cookie))).status,303);
+  };
+  await create("atlas","memory","latest-handoff.md","# Handoff\nEvidence");
+  await create("atlas","memory","private-extra.md","# Never included");
+  await create("atlas","soul","reviewer.md","# Reviewer");
+  await create("other","soul","hidden.md","# Other project");
+  const exportRoute="/agent-context/export?project=atlas";
+  const plain=await run(get(exportRoute,cookie));
+  assert.match(plain.headers.get("content-disposition")??"",/attachment/);
+  assert.equal(plain.headers.get("cache-control"),"no-store");
+  const packet=await plain.json() as {format:string;project:string;documents:Array<{path:string;revision:number}>};
+  assert.deepEqual([packet.format,packet.project],["pkb-handoff-v1","atlas"]);
+  assert.deepEqual(packet.documents.map(d=>[d.path,d.revision]),[["latest-handoff.md",1]]);
+  const include=await (await run(get(exportRoute+"&soul=reviewer.md",cookie))).json() as typeof packet;
+  assert.deepEqual(include.documents.map(d=>d.path),["latest-handoff.md","reviewer.md"]);
+  assert.equal((await run(get(exportRoute+"&soul=hidden.md",cookie))).status,404);
+  const pack={format:"pkb-capture-v1",project:"atlas",title:"Agent summary",markdown:"Decision with proof",source:"https://example.test/receipt"};
+  const form={project:"atlas",packet:JSON.stringify(pack)};
+  assert.equal((await run(post("/capture",{...form,project:"other"},cookie))).status,400);
+  assert.equal((await run(post("/capture",form,cookie))).status,303);
+  const ready=sqlite.prepare("SELECT project,title,status,source FROM pkb_capture_drafts").get();
+  assert.deepEqual({...ready},{project:"atlas",title:"Agent summary",status:"pending",source:"https://example.test/receipt"});
 });
