@@ -67,6 +67,28 @@ export class D1MarkdownStore {
     return { documents: results.slice(0, limit), next: results.length > limit ? results[limit-1].path : null };
   }
 
+  /** Literal project-wide search, with a cursor over (kind,path) and bounded title data. */
+  async searchPage(project: string, text: string, after?: string) {
+    checkScope(project, "note");
+    if (!text.trim() || text.length > 120) throw new Error("Invalid search query.");
+    const colon = after?.indexOf(":") ?? -1;
+    const afterKind = after?.slice(0, colon) ?? "";
+    const afterPath = after?.slice(colon + 1) ?? "";
+    if (after) {
+      if (colon < 1 || (afterKind !== "note" && afterKind !== "memory" && afterKind !== "soul")) throw new Error("Invalid search cursor.");
+      try { check({project,kind:afterKind,path:afterPath}); }
+      catch { throw new Error("Invalid search cursor."); }
+    }
+    const sql = "SELECT kind,path,substr(markdown,1,2048) AS markdown FROM pkb_documents " +
+      "WHERE project=? AND (kind>? OR (kind=? AND path>?)) " +
+      "AND (instr(lower(path),lower(?))>0 OR instr(lower(markdown),lower(?))>0) ORDER BY kind,path LIMIT 11";
+    const {results} = await this.db.prepare(sql).bind(project,afterKind,afterKind,afterPath,text,text)
+      .all<Pick<Document,"kind"|"path"|"markdown">>();
+    const documents = results.slice(0,10);
+    const last = documents[documents.length-1];
+    return {documents,next:results.length>10 && last ? last.kind+":"+last.path : null};
+  }
+
   readRevision(key: DocumentKey, revision: number): Promise<Document | null> {
     check(key);
     if (!Number.isSafeInteger(revision) || revision < 1) throw new Error("Invalid revision.");

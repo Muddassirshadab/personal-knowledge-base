@@ -87,8 +87,8 @@ test("Project graph protects and groups documents and resolves only project-loca
   await create("atlas","note","status.md","# Ship checklist");
   await create("atlas","note","example.md","# Example\n~~~md\n[[status]]\n~~~\n\`[[status]]\`");
   await create("other","note","must-not-leak.md","# Other source\n[[status]]");
-  await create("atlas","memory","handoff.md","# Handoff");
-  await create("atlas","soul","role.md","# Editor Soul");
+  await create("atlas","memory","handoff.md","# Handoff\nFogSignal%");
+  await create("atlas","soul","role.md","# Editor Soul\nAlso FogSignal%");
   await create("other","note","foreign.md","# Other project's private title");
   const workspace=await (await run(get("/workspace?project=atlas",cookie))).text();
   assert.match(workspace,/href="\/graph\?project=atlas">Project graph/);
@@ -119,5 +119,13 @@ test("Project graph protects and groups documents and resolves only project-loca
   assert.match(svg,/width:200%/);
   assert.match(svg,/path=status.md/);
   assert.doesNotMatch(svg,/path=start-here.md|<line x1=/);
+  const q="/workspace?project=atlas&kind=note&q=fogsignal%25";
+  await create("other","soul","outsider.md","# Hidden outsider\nFogSignal%");
+  const results=await (await run(get(q,cookie))).text();
+  assert.match(results,/Project search results/);
+  assert.match(results,/kind=memory&amp;path=handoff.md/);
+  assert.match(results,/kind=soul&amp;path=role.md/);
+  assert.doesNotMatch(results,/Hidden outsider/);
+  assert.equal((await run(get(q+"&after=bad",cookie))).status,400);
   assert.equal((await run(get("/graph?project=../other",cookie))).status,400);
 });

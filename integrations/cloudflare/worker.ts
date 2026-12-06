@@ -139,7 +139,7 @@ async function backlinks(env: Env, p: string, selected: string) {
   return {matched,partial};
 }
 
-function linkList(project:string, docs:Document[]) {
+function linkList(project:string, docs:Pick<Document,"path"|"markdown">[]) {
   const known=new Set(docs.map(n=>n.path));
   const groups=new Map<string,string[]>();
   for(const d of docs) {
@@ -270,12 +270,14 @@ async function graph(env: Env, url: URL) {
 async function workspace(env:Env,url:URL) {
   const p=url.searchParams.get("project")??"personal", rawKind=url.searchParams.get("kind")??"note";
   if(!project(p)||!kind(rawKind))return respond("Invalid project or document type.",400);
-  const k=rawKind, selected=url.searchParams.get("path"), after=url.searchParams.get("after")??undefined, q=(url.searchParams.get("q")??"").slice(0,120);
+  const k=rawKind, selected=url.searchParams.get("path"), after=url.searchParams.get("after")??undefined, q=(url.searchParams.get("q")??"").trim().slice(0,120);
   const store=new D1MarkdownStore(env.DB);
-  const data=await store.exportPage(p,k,{after});
+  let data;
+  try { data=q ? await store.searchPage(p,q,after) : await store.exportPage(p,k,{after}); }
+  catch (error) { if(error instanceof Error && error.message==="Invalid search cursor.") return respond(error.message,400); throw error; }
   const doc=selected ? await store.read({project:p,kind:k,path:selected}) : null;
   if(selected&&!doc)return respond("Document not found.",404);
-  const list=q?data.documents.filter(d=>[d.path,d.markdown].some(x=>x.toLowerCase().includes(q.toLowerCase()))):data.documents;
+  const list=data.documents;
   const count=await env.DB.prepare("SELECT count(*) AS total FROM pkb_documents WHERE project=? AND kind=?").bind(p,k).first<{total:number}>();
   const {results: known} = await env.DB.prepare("SELECT project, MAX(CASE WHEN kind='note' AND path='start-here.md' THEN substr(markdown,1,140) ELSE NULL END) AS welcome FROM pkb_documents GROUP BY project ORDER BY project LIMIT 60").all<{project:string;welcome:string|null}>();
   const projectCards = known.filter(x=>project(x.project)).map(x=>{
@@ -292,9 +294,9 @@ async function workspace(env:Env,url:URL) {
   const incomingPanel = incoming ? `<section class=panel style="margin-top:14px"><h2>Backlinks</h2>${incoming.matched.length?"<ul class=docs>"+incoming.matched.map(source=>`<li><a href="${escape(workspaceUrl(p,"note",source.path))}">${escape(source.path)}</a></li>`).join("")+"</ul>":"<p class=muted>No incoming note links found.</p>"}${incoming.partial?"<p class=muted>Some links may be omitted: this check scans up to 64 candidate notes and the first 32,768 characters of each.</p>":""}</section>`:"";
   const body=`<p class=eyebrow>PKB / Cloudflare workspace</p><div class=row><h1>Command Center</h1><span class=spacer></span><form method=post action=/auth/logout><button>Sign out</button></form></div><p class=muted>Active project: ${escape(p)}</p>${projectCards?`<section class=projects aria-label="Project switcher"><p class=eyebrow>Switch project</p><nav>${projectCards}</nav></section>`:""}<nav aria-label="Project sections">${shortcuts}<a class=chip href="${escape(graphUrl(p))}">Project graph</a>${nav}</nav>
 <div class=grid><section class=panel><form method=get action=/workspace>${hidden("kind",k)}<label>Open or create a project<input name=project value="${escape(p)}" required maxlength=64></label><button>Open project</button></form><hr>
-<h2>${kindName[k]} (${count?.total??0})</h2><form method=get action=/workspace>${hidden("project",p)}${hidden("kind",k)}<label>Find on this page<input type=search name=q value="${escape(q)}" maxlength=120></label><button>Find</button></form><ul class=docs>${list.map(d=>`<li><a href="${escape(workspaceUrl(p,k,d.path))}">${escape(title(d))}</a></li>`).join("")||"<li>No documents on this page.</li>"}</ul>${next?`<p><a href="${escape(next)}">Next page →</a></p>`:""}<a href="${escape(workspaceUrl(p,k))}">New ${k}</a></section>
+<h2>${q?"Project search results":kindName[k]+" ("+(count?.total??0)+")"}</h2><form method=get action=/workspace>${hidden("project",p)}${hidden("kind",k)}<label>Search project<input type=search name=q value="${escape(q)}" maxlength=120></label><button>Find</button></form><ul class=docs>${list.map(d=>`<li><a href="${escape(workspaceUrl(p,d.kind,d.path))}">${escape(title(d))}</a>${q?` <span class=muted>· ${kindName[d.kind]}</span>`:""}</li>`).join("")||(q?"<li>No matching documents in this project.</li>":"<li>No documents on this page.</li>")}</ul>${next?`<p><a href="${escape(next)}">Next page →</a></p>`:""}<a href="${escape(workspaceUrl(p,k))}">New ${k}</a></section>
 <section class=panel><h2>${doc?escape(title(doc)):"Create "+k}</h2>${doc?`<article class=reading aria-label="Read document">${markdownPreview(doc.markdown,p)}</article><details><summary>Edit Markdown</summary>`:""}${doc?`<p class=muted>Revision ${doc.revision} · <a href="/markdown?${escape(new URLSearchParams({project:p,kind:k,path:doc.path}).toString())}">Download Markdown</a></p>`:""}<form method=post action=/documents>${hidden("project",p)}${hidden("kind",k)}${hidden("revision",String(doc?.revision??0))}<label>Markdown path<input name=path required maxlength=240 value="${escape(doc?.path??"")}" placeholder="example.md"${doc?" readonly":""}></label><label>Markdown<textarea name=markdown>${escape(doc?.markdown??"")}</textarea></label><button>Save ${k}</button></form>${doc?"</details>":""}${doc&&doc.revision>1?`<p><a href="/revision?${escape(new URLSearchParams({project:p,kind:k,path:doc.path,revision:String(doc.revision-1)}).toString())}">View previous revision</a></p>`:""}</section></div>
-${incomingPanel}${k==="note"&&!doc?`<section class=panel style="margin-top:14px"><h2>Note relationships on this page</h2>${linkList(p,data.documents)}</section>`:""}`;
+${incomingPanel}${k==="note"&&!doc&&!q?`<section class=panel style="margin-top:14px"><h2>Note relationships on this page</h2>${linkList(p,data.documents)}</section>`:""}`;
   return page("Workspace",body);
 }
 
