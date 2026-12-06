@@ -9,6 +9,12 @@ export type Env = {
 
 const cookieName = "__Host-pkb";
 const ttl = 8 * 60 * 60;
+const minPasswordCharacters = 15;
+const maxPasswordCharacters = 256;
+const passwordLengthOK = (value: string) => {
+  const count = [...value].length;
+  return count >= minPasswordCharacters && count <= maxPasswordCharacters;
+};
 const encoder = new TextEncoder();
 const hex = (bytes: Uint8Array) => [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
 const random = () => hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -77,7 +83,7 @@ function page(title:string,body:string,status=200) {
 </style></head><body><main>${body}</main></body></html>`,status,{"Content-Type":"text/html; charset=utf-8"});
 }
 function loginPage(setup:boolean, error="") {
-  return page(setup?"Owner setup":"Sign in",`<section class=panel style="max-width:490px;margin:10vh auto"><p class=eyebrow>Personal Knowledge Base</p><h1>${setup?"Owner setup":"Sign in"}</h1><p class=muted>Private PKB workspace on Cloudflare.</p>${error?`<p role=alert class=error>${escape(error)}</p>`:""}<form method=post action="/auth/${setup?"setup":"login"}">${setup?'<label>One-time setup code<input name=code required autocomplete=off maxlength=64></label>':""}<label>${setup?"Choose a unique password (20+ characters)":"Owner password"}<input name=password type=password required minlength=20 maxlength=256 autocomplete="${setup?"new-password":"current-password"}"></label><button>${setup?"Create owner login":"Sign in"}</button></form></section>`);
+  return page(setup?"Owner setup":"Sign in",`<section class=panel style="max-width:490px;margin:10vh auto"><p class=eyebrow>Personal Knowledge Base</p><h1>${setup?"Owner setup":"Sign in"}</h1><p class=muted>Private PKB workspace on Cloudflare.</p>${error?`<p role=alert class=error>${escape(error)}</p>`:""}<form method=post action="/auth/${setup?"setup":"login"}">${setup?'<label>One-time setup code<input name=code required autocomplete=off autocapitalize=none spellcheck=false maxlength=64></label>':""}<label>${setup?"Choose a password (15+ characters; spaces are fine)":"Owner password"}<input name=password type=password required maxlength=256 autocomplete="${setup?"new-password":"current-password"}"></label><button>${setup?"Create owner login":"Sign in"}</button></form></section>`);
 }
 function project(s:string) { return /^[a-z0-9][a-z0-9-]{0,63}$/.test(s); }
 function kind(s:string): s is DocumentKind { return s==="note" || s==="memory" || s==="soul"; }
@@ -136,10 +142,10 @@ export default {
       }
       if(r.method==="POST"&&u.pathname==="/auth/setup") {
         if(!(Number(env.PKB_SETUP_UNTIL)>seconds())||!(/^[a-f0-9]{64}$/.test(env.PKB_SETUP_HASH)))return respond("Owner setup is closed.",403);
-        const f=await form(r), code=f.get("code")??"", password=f.get("password")??"";
+        const f=await form(r), code=(f.get("code")??"").trim().toLowerCase(), password=f.get("password")??"";
         if(await owner(db))return respond("Owner setup is already complete.",409);
         if(code.length!==48||!equal(await digest(code),env.PKB_SETUP_HASH))return loginPage(true,"Invalid setup code.");
-        if(password.length<20||password.length>256)return loginPage(true,"Choose a password between 20 and 256 characters.");
+        if(!passwordLengthOK(password))return loginPage(true,"Use at least 15 characters. A passphrase with spaces is fine.");
         const salt=random(), verifier=await passwordVerifier(password,salt);
         const created=await db.prepare("INSERT INTO pkb_owner(id,salt,verifier) VALUES(1,?,?) ON CONFLICT(id) DO NOTHING RETURNING id").bind(salt,verifier).first();
         return created?await loginSession(db):respond("Owner setup is already complete.",409);
@@ -148,7 +154,7 @@ export default {
         const f=await form(r), row=await owner(db), password=f.get("password")??"";
         if(!row)return go("/setup");
         if(!await allowAttempt(db))return respond("Too many attempts. Try again in five minutes.",429,{"Retry-After":"300"});
-        if(password.length<20||password.length>256||!equal(await passwordVerifier(password,row.salt),row.verifier))return loginPage(false,"Incorrect password.");
+        if(!passwordLengthOK(password)||!equal(await passwordVerifier(password,row.salt),row.verifier))return loginPage(false,"Incorrect password.");
         await db.prepare("DELETE FROM pkb_signin_limit WHERE id=1").all();
         return await loginSession(db);
       }

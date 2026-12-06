@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import worker, { type Env } from "../../integrations/cloudflare/worker";
 const origin="https://pkb.example.test";
-const code="a".repeat(48), password="synthetic-test-unique-password-42";
+const code="a".repeat(48), password="fifteen-length!";
 function fixture() {
   const sqlite=new DatabaseSync(":memory:");
   for(const f of ["0001_pkb_markdown.sql","0002_pkb_owner.sql"]) sqlite.exec(readFileSync(new URL("../../integrations/cloudflare/migrations/"+f,import.meta.url),"utf8"));
@@ -27,7 +27,8 @@ test("Worker protects notes, provisions a single owner, and persists private Mar
   const d={project:"atlas",kind:"note",path:"review.md",markdown:"# Local verification <script>test</script>",revision:"0"};
   assert.equal((await run(post("/documents",d))).status,401);
   assert.match(await (await run(post("/auth/setup",{code:"z".repeat(48),password}))).text(),/Invalid setup code/);
-  const setup=await run(post("/auth/setup",{code,password}));
+  assert.match(await (await run(post("/auth/setup",{code,password:password.slice(0,-1)}))).text(),/at least 15 characters/);
+  const setup=await run(post("/auth/setup",{code:" "+code.toUpperCase()+" ",password}));
   assert.equal(setup.status,303);
   const cookie=setup.headers.get("set-cookie")?.split(";")[0];
   assert.ok(cookie);
