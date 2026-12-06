@@ -8,7 +8,7 @@ const origin="https://pkb.example.test";
 const code="a".repeat(48), password="fifteen-length!";
 function fixture() {
   const sqlite=new DatabaseSync(":memory:");
-  for(const f of ["0001_pkb_markdown.sql","0002_pkb_owner.sql"]) sqlite.exec(readFileSync(new URL("../../integrations/cloudflare/migrations/"+f,import.meta.url),"utf8"));
+  for(const f of ["0001_pkb_markdown.sql","0002_pkb_owner.sql","0003_pkb_capture.sql"]) sqlite.exec(readFileSync(new URL("../../integrations/cloudflare/migrations/"+f,import.meta.url),"utf8"));
   const env:Env={PKB_ORIGIN:origin,PKB_SETUP_HASH:createHash("sha256").update(code).digest("hex"),PKB_SETUP_UNTIL:String(Math.floor(Date.now()/1000)+3600),DB:{
     prepare(sql) {
       const stmt=sqlite.prepare(sql);
@@ -128,4 +128,34 @@ test("Project graph protects and groups documents and resolves only project-loca
   assert.doesNotMatch(results,/Hidden outsider/);
   assert.equal((await run(get(q+"&after=bad",cookie))).status,400);
   assert.equal((await run(get("/graph?project=../other",cookie))).status,400);
+});
+
+test("project capture is owner-only, stays out of Memory until review, and approval is single-use",async t=>{
+  const {sqlite,env}=fixture();t.after(()=>sqlite.close());const run=(r:Request)=>worker.fetch(r,env);
+  const capture={project:"atlas",title:"Roadmap",body:"Draft body <script>ignore</script>",source:"https://example.test/source"};
+  assert.equal((await run(get("/capture?project=atlas"))).status,303);
+  assert.equal((await run(post("/capture",capture))).status,401);
+  const setup=await run(post("/auth/setup",{code,password}));
+  const cookie=setup.headers.get("set-cookie")?.split(";")[0];assert.ok(cookie);
+  assert.equal((await run(post("/capture",capture,cookie,"https://untrusted.invalid"))).status,403);
+  assert.equal((await run(post("/capture",{...capture,source:"javascript:alert(1)"},cookie))).status,400);
+  assert.equal((await run(post("/capture",capture,cookie))).status,303);
+  const row=sqlite.prepare("SELECT id,status FROM pkb_capture_drafts WHERE project='atlas'").get();
+  assert.equal(row?.status,"pending");const id=String(row?.id);
+  const pending=await (await run(get("/capture?project=atlas",cookie))).text();
+  assert.match(pending,/Draft body &lt;script&gt;ignore/);
+  assert.doesNotMatch(await (await run(get("/capture?project=other",cookie))).text(),/Roadmap/);
+  assert.equal((await run(get("/markdown?project=atlas&kind=memory&path=captures/"+id+".md",cookie))).status,404);
+  assert.equal((await run(post("/capture/review",{project:"other",id,decision:"approved"},cookie))).status,404);
+  const approve=await run(post("/capture/review",{project:"atlas",id,decision:"approved"},cookie));
+  assert.equal(approve.status,303);
+  const memory=await run(get("/markdown?project=atlas&kind=memory&path=captures/"+id+".md",cookie));
+  assert.equal(memory.status,200);
+  assert.match(await memory.text(),/Source: https:\/\/example.test\/source/);
+  assert.equal((await run(post("/capture/review",{project:"atlas",id,decision:"approved"},cookie))).status,404);
+  const newDraft=await run(post("/capture",{...capture,title:"Discard this"},cookie));
+  assert.equal(newDraft.status,303);
+  const rejected=String(sqlite.prepare("SELECT id FROM pkb_capture_drafts WHERE status='pending'").get()?.id);
+  assert.equal((await run(post("/capture/review",{project:"atlas",id:rejected,decision:"rejected"},cookie))).status,303);
+  assert.equal((await run(get("/markdown?project=atlas&kind=memory&path=captures/"+rejected+".md",cookie))).status,404);
 });

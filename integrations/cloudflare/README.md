@@ -9,7 +9,10 @@ Do not run these migrations against another application's database.
 - One owner, one-time onboarding, revocable eight-hour browser sessions.
 - Project-scoped Markdown notes, memory records and Soul documents.
 - Conditional writes and immutable revision history, per-document Markdown
-  download, and a note relationship view.
+  download, backlinks, and a zoomable note network.
+- Project-wide search across Notes, Memory and Souls.
+- Owner-only Capture Inbox: review project-scoped drafts before they become
+  sourced Memory records. Rejecting never creates a Memory document.
 - No vault data is visible to anonymous visitors. Health reports only whether
   the D1 binding is operational. Forms require the exact configured origin.
 
@@ -19,7 +22,9 @@ indexing. Local CLI/MCP and the full filesystem vault are unchanged.
 
 ## Deployment inputs
 
-Apply the two SQL migrations to a fresh D1 database. Compile `worker.ts` and
+Apply all SQL migrations in filename order to a fresh D1 database. For an
+existing PKB D1 on `0002`, the additive `0003_pkb_capture.sql` migration is
+required before enabling Capture Inbox. Compile `worker.ts` and
 `d1-markdown.ts` to ES modules and use the resulting `worker.js` as the main
 module. Bind the database as `DB`. Set `PKB_ORIGIN` to the exact HTTPS origin;
 the server refuses hosts other than this origin. Use a random 24-byte
@@ -35,3 +40,13 @@ use access controls and D1 backups appropriate for your data.
 The test suite uses the real SQL against local SQLite through a D1-shaped
 test adapter. For a deployment also verify D1 health, owner sign-in/sign-out,
 a private Markdown write/read round trip, and rejection of anonymous requests.
+
+### Check before upgrading a live vault
+
+- Back up the approved PKB D1, record the active Worker version, and confirm the
+  database binding points to the correct app.
+- Apply `0003` first on a separate staging D1 with synthetic data. Exercise
+  backlinks, graph zoom/filter, cross-kind search, and approve/reject twice to
+  verify only the first review takes effect. Confirm no cross-project exposure.
+- Deploy to production only after sign-off. A Worker code rollback does not undo
+  a D1 migration. The previous Worker version ignores the additive inbox table.

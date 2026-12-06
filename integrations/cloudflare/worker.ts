@@ -267,6 +267,34 @@ async function graph(env: Env, url: URL) {
   <section class=panel style="margin-top:18px"><h2>Links between notes</h2><p class=muted>These arrows come from explicit wiki links in the shown notes (scanned up to their first 16,384 characters), not inferred dependencies.</p>${links.length?"<ul class=docs>"+links.join("")+"</ul>":'<p class=muted>No linked notes found in this view. Add a link like <code>[[note-path]]</code> in Markdown.</p>'}${links.length === 100 ? '<p class=muted>Showing the first 100 links.</p>' : ""}</section>`);
 }
 
+
+const captureUrl = (p:string) => "/capture?"+new URLSearchParams({project:p});
+type CaptureDraft = {id:string;title:string;body:string;source:string;created_at:string};
+function captureSource(raw:string) {
+  if (!raw) return "";
+  if (raw.length>800 || /[\s<>]/.test(raw)) return null;
+  try {
+    const url=new URL(raw);
+    return url.protocol==="https:"&&!url.username&&!url.password&&url.href.length<=800 ? url.href : null;
+  } catch { return null; }
+}
+async function capturePage(env:Env,p:string) {
+  const {results}=await env.DB.prepare("SELECT id,title,body,source,created_at FROM pkb_capture_drafts "+
+    "WHERE project=? AND status='pending' ORDER BY created_at,id LIMIT 21").bind(p).all<CaptureDraft>();
+  const card=(draft:CaptureDraft)=>`<section class=panel style="margin-top:12px"><h3>${escape(draft.title)}</h3>
+    <p class=muted>${escape(draft.created_at)} · ${draft.source ? escape(draft.source) : "Manual capture"}</p><pre>${escape(draft.body)}</pre>
+    <form class=row method=post action=/capture/review>${hidden("project",p)}${hidden("id",draft.id)}
+    <button name=decision value=approved>Approve to Memory</button><button name=decision value=rejected>Reject</button></form></section>`;
+  return page("Capture inbox",`<p class=eyebrow>PKB / Project memory</p><h1>Capture inbox</h1><p class=muted>Active project: ${escape(p)}. Drafts only enter Memory after approval.</p>
+    <nav><a class=chip href="${escape(workspaceUrl(p,"note"))}">Workspace</a><a class=chip href="${escape(workspaceUrl(p,"memory"))}">Memory</a></nav>
+    <section class=panel><h2>New draft</h2><form method=post action=/capture>
+    ${hidden("project",p)}<label>Title<input name=title maxlength=120 required></label>
+    <label>Source link (optional)<input name=source type=url maxlength=800 placeholder="https://"></label>
+    <label>Markdown<textarea name=body maxlength=16384 required></textarea></label><button>Save draft</button></form></section>
+    <h2>Pending review</h2>${results.slice(0,20).map(card).join("")||"<p class=muted>No pending drafts.</p>"}
+    ${results.length>20?"<p class=muted>Showing the oldest 20. Review them to see the next drafts.</p>":""}`);
+}
+
 async function workspace(env:Env,url:URL) {
   const p=url.searchParams.get("project")??"personal", rawKind=url.searchParams.get("kind")??"note";
   if(!project(p)||!kind(rawKind))return respond("Invalid project or document type.",400);
@@ -292,7 +320,7 @@ async function workspace(env:Env,url:URL) {
   const next=data.next?workspaceUrl(p,k)+"&"+new URLSearchParams({after:data.next,...(q?{q}:{})}):"";
   const incoming = k==="note"&&doc ? await backlinks(env,p,doc.path) : null;
   const incomingPanel = incoming ? `<section class=panel style="margin-top:14px"><h2>Backlinks</h2>${incoming.matched.length?"<ul class=docs>"+incoming.matched.map(source=>`<li><a href="${escape(workspaceUrl(p,"note",source.path))}">${escape(source.path)}</a></li>`).join("")+"</ul>":"<p class=muted>No incoming note links found.</p>"}${incoming.partial?"<p class=muted>Some links may be omitted: this check scans up to 64 candidate notes and the first 32,768 characters of each.</p>":""}</section>`:"";
-  const body=`<p class=eyebrow>PKB / Cloudflare workspace</p><div class=row><h1>Command Center</h1><span class=spacer></span><form method=post action=/auth/logout><button>Sign out</button></form></div><p class=muted>Active project: ${escape(p)}</p>${projectCards?`<section class=projects aria-label="Project switcher"><p class=eyebrow>Switch project</p><nav>${projectCards}</nav></section>`:""}<nav aria-label="Project sections">${shortcuts}<a class=chip href="${escape(graphUrl(p))}">Project graph</a>${nav}</nav>
+  const body=`<p class=eyebrow>PKB / Cloudflare workspace</p><div class=row><h1>Command Center</h1><span class=spacer></span><form method=post action=/auth/logout><button>Sign out</button></form></div><p class=muted>Active project: ${escape(p)}</p>${projectCards?`<section class=projects aria-label="Project switcher"><p class=eyebrow>Switch project</p><nav>${projectCards}</nav></section>`:""}<nav aria-label="Project sections">${shortcuts}<a class=chip href="${escape(graphUrl(p))}">Project graph</a><a class=chip href="${escape(captureUrl(p))}">Capture inbox</a>${nav}</nav>
 <div class=grid><section class=panel><form method=get action=/workspace>${hidden("kind",k)}<label>Open or create a project<input name=project value="${escape(p)}" required maxlength=64></label><button>Open project</button></form><hr>
 <h2>${q?"Project search results":kindName[k]+" ("+(count?.total??0)+")"}</h2><form method=get action=/workspace>${hidden("project",p)}${hidden("kind",k)}<label>Search project<input type=search name=q value="${escape(q)}" maxlength=120></label><button>Find</button></form><ul class=docs>${list.map(d=>`<li><a href="${escape(workspaceUrl(p,d.kind,d.path))}">${escape(title(d))}</a>${q?` <span class=muted>· ${kindName[d.kind]}</span>`:""}</li>`).join("")||(q?"<li>No matching documents in this project.</li>":"<li>No documents on this page.</li>")}</ul>${next?`<p><a href="${escape(next)}">Next page →</a></p>`:""}<a href="${escape(workspaceUrl(p,k))}">New ${k}</a></section>
 <section class=panel><h2>${doc?escape(title(doc)):"Create "+k}</h2>${doc?`<article class=reading aria-label="Read document">${markdownPreview(doc.markdown,p)}</article><details><summary>Edit Markdown</summary>`:""}${doc?`<p class=muted>Revision ${doc.revision} · <a href="/markdown?${escape(new URLSearchParams({project:p,kind:k,path:doc.path}).toString())}">Download Markdown</a></p>`:""}<form method=post action=/documents>${hidden("project",p)}${hidden("kind",k)}${hidden("revision",String(doc?.revision??0))}<label>Markdown path<input name=path required maxlength=240 value="${escape(doc?.path??"")}" placeholder="example.md"${doc?" readonly":""}></label><label>Markdown<textarea name=markdown>${escape(doc?.markdown??"")}</textarea></label><button>Save ${k}</button></form>${doc?"</details>":""}${doc&&doc.revision>1?`<p><a href="/revision?${escape(new URLSearchParams({project:p,kind:k,path:doc.path,revision:String(doc.revision-1)}).toString())}">View previous revision</a></p>`:""}</section></div>
@@ -343,6 +371,31 @@ export default {
       }
       if(r.method==="GET"&&(u.pathname==="/"||u.pathname==="/workspace"))return await workspace(env,u);
       if(r.method==="GET"&&u.pathname==="/graph")return await graph(env,u);
+
+      if (u.pathname==="/capture" && r.method==="GET") {
+        const p=u.searchParams.get("project")??"personal";
+        return project(p) ? await capturePage(env,p) : respond("Invalid project.",400);
+      }
+      if (r.method==="POST" && (u.pathname==="/capture" || u.pathname==="/capture/review")) {
+        const f=await form(r), p=f.get("project")??"";
+        if(!project(p)) return respond("Invalid project.",400);
+        const now=new Date().toISOString();
+        if(u.pathname==="/capture"){
+          const title=(f.get("title")??"").trim(), body=f.get("body")??"", source=captureSource((f.get("source")??"").trim());
+          if(!title||title.length>120||/[\u0000-\u001f\u007f]/.test(title)||!body.trim()||encoder.encode(body).length>16384||source===null)
+            return page("Invalid capture",`<h1>Invalid capture</h1><p>Use a title, up to 16 KiB of Markdown, and an optional HTTPS source link.</p><a href="${escape(captureUrl(p))}">Back to capture inbox</a>`,400);
+          const id=random().slice(0,24);
+          await db.prepare("INSERT INTO pkb_capture_drafts(project,id,title,body,source,created_at) VALUES(?,?,?,?,?,?)").bind(p,id,title,body,source,now).all();
+          return go(captureUrl(p));
+        }
+        const id=f.get("id")??"", decision=f.get("decision");
+        if(!/^[a-f0-9]{24}$/.test(id)||(decision!=="approved"&&decision!=="rejected")) return respond("Invalid review.",400);
+        const result=await db.prepare("UPDATE pkb_capture_drafts SET status=?,reviewed_at=? WHERE project=? AND id=? AND status='pending' RETURNING id")
+          .bind(decision,now,p,id).first<{id:string}>();
+        if(!result)return respond("No pending draft found.",404);
+        return go(decision==="approved"?workspaceUrl(p,"memory","captures/"+id+".md"):captureUrl(p));
+      }
+
       if(r.method==="POST"&&u.pathname==="/documents") {
         const f=await form(r), values={project:f.get("project")??"",kind:f.get("kind")??"",path:f.get("path")??""};
         if(!kind(values.kind)||!project(values.project)||!/^\d{1,12}$/.test(f.get("revision")??""))return respond("Invalid document.",400);
