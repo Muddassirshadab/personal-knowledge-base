@@ -1,10 +1,16 @@
 import { D1MarkdownStore, type DocumentDb, type Document, type DocumentKind } from "./d1-markdown.js";
+import { handleAgentIngest } from "./agent-ingest.js";
+import { GRAPH_INTERACTION_JS } from "./graph-interaction.js";
+import { syncGitHubCommits, listGitHubCommits } from "./github-sync.js";
 
 export type Env = {
   DB: DocumentDb;
   PKB_ORIGIN: string;
   PKB_SETUP_HASH: string;
   PKB_SETUP_UNTIL: string;
+  PKB_AGENT_KEYS?: string;
+  PKB_GITHUB_REPOS?: string;
+  PKB_GITHUB_TOKEN?: string;
 };
 
 const cookieName = "__Host-pkb";
@@ -79,12 +85,12 @@ async function form(r:Request) {
     return new URLSearchParams(text+decoder.decode());
   } finally {reader.releaseLock();}
 }
-function page(title:string,body:string,status=200) {
+function page(title:string,body:string,status=200,graphAssets=false) {
   return respond(`<!doctype html><html lang="en"><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>${escape(title)} · PKB</title><style>
 :root{color-scheme:dark;--bg:#08111e;--card:#101d2f;--edge:#2b4357;--text:#f1f7ff;--muted:#b4c6d8;--link:#7fe5ca}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 78% 0,#123a40 0,transparent 35rem),var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}main{max-width:1120px;margin:auto;padding:clamp(18px,5vw,54px)}h1{font-size:clamp(32px,7vw,60px);letter-spacing:-.055em;margin:0}h2{font-size:1.15rem}p{margin:.5em 0}.eyebrow{color:var(--link);letter-spacing:.16em;font-size:.71rem;font-weight:750;text-transform:uppercase}.muted{color:var(--muted)}a{color:var(--link)}nav,.row,.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}nav{margin:20px 0}.chip,button{background:#183744;color:var(--text);text-decoration:none;padding:8px 12px;border:1px solid var(--edge);border-radius:10px;font:inherit}button{cursor:pointer}a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--link);outline-offset:3px}.grid{display:grid;grid-template-columns:minmax(180px,1fr) minmax(0,2fr);gap:14px}.panel{border:1px solid var(--edge);border-radius:18px;background:var(--card);padding:clamp(12px,3vw,22px);min-width:0}.login{max-width:480px;margin:12vh auto 0}label{display:grid;gap:5px;margin:.6em 0}input,textarea,select{background:#081522;color:var(--text);border:1px solid var(--edge);border-radius:8px;padding:9px;font:inherit;max-width:100%;width:100%}textarea{font-family:ui-monospace,monospace;min-height:13rem}ul{padding-left:20px}.docs li{padding:4px 0;overflow-wrap:anywhere} .projects{background:#102433;padding:12px;border:1px solid var(--edge);border-radius:14px;margin:15px 0}.projects nav{margin:7px 0 0}.chip[aria-current=page]{border-color:var(--link);background:#235052}.reading{overflow-wrap:anywhere;margin:14px 0}.reading h3,.reading h4{margin:1em 0 .2em}.reading .line{margin:4px 0}.reading li{margin-bottom:4px}details summary{cursor:pointer;color:var(--link);margin:10px 0}code{font-family:monospace;color:#a8eadb}pre{white-space:pre-wrap;overflow-wrap:anywhere}.spacer{flex:1}.error{color:#ffb6a7}@media(max-width:680px){.grid{grid-template-columns:1fr}.login{margin-top:3vh}}
 .map-root{margin:22px auto 0;text-align:center;width:fit-content;max-width:100%;overflow-wrap:anywhere;padding:10px 20px;border:1px solid var(--link);border-radius:14px;background:#123439;font-weight:750}.map-branches{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding-top:28px}.map-branches:before{content:"";position:absolute;left:16%;right:16%;top:14px;height:1px;background:var(--edge)}.map-branches:after{content:"";position:absolute;left:50%;top:0;height:14px;border-left:1px solid var(--edge)}.map-group{position:relative}.map-group:before{content:"";position:absolute;left:50%;top:-14px;height:13px;border-left:1px solid var(--edge)}.map-group h2{margin:0 0 9px;display:flex;justify-content:space-between;gap:8px}.map-docs{list-style:none;padding-left:10px;border-left:1px solid var(--edge);max-height:52vh;overflow:auto;margin:0}.map-docs li+li{margin-top:5px}.map-docs a{display:block;overflow-wrap:anywhere;padding:9px 8px;background:#0c1828;border-radius:7px;text-decoration:none;min-height:44px}.map-group.memory a{color:#a5d5ff}.map-group.soul a{color:#e6c4ff}@media(max-width:680px){.map-root{margin-left:0}.map-branches{grid-template-columns:1fr;padding-left:15px;padding-top:14px;border-left:1px solid var(--edge)}.map-branches:before,.map-branches:after{display:none}.map-group:before{left:-16px;top:24px;width:15px;height:0;border-left:0;border-top:1px solid var(--edge)}.map-docs{max-height:45vh}}
 .note-canvas{overflow:auto;max-width:100%;border:1px solid var(--edge);border-radius:14px;background:#081422;margin-top:12px}.note-svg{display:block;min-width:510px;height:auto;max-width:none}.note-svg line{stroke:#70a9b3;stroke-width:1.2;opacity:.64}.note-svg circle{fill:#204357;stroke:var(--link);stroke-width:1.5}.note-svg text{font:13px system-ui;fill:var(--text);paint-order:stroke;stroke:#081422;stroke-width:4px;stroke-linejoin:round}.note-svg a:focus circle,.note-svg a:hover circle{fill:#3b786e;stroke-width:3}
-</style></head><body><main>${body}</main></body></html>`,status,{"Content-Type":"text/html; charset=utf-8"});
+</style>${graphAssets?'<script src="/assets/graph.js" defer></script>':""}</head><body><main>${body}</main></body></html>`,status,{"Content-Type":"text/html; charset=utf-8",...(graphAssets?{"Content-Security-Policy":headers["Content-Security-Policy"]+"; script-src 'self'"}:{})});
 }
 function loginPage(setup:boolean, error="") {
   return page(setup?"Owner setup":"Sign in",`<section class=panel style="max-width:490px;margin:10vh auto"><p class=eyebrow>Personal Knowledge Base</p><h1>${setup?"Owner setup":"Sign in"}</h1><p class=muted>Private PKB workspace on Cloudflare.</p>${error?`<p role=alert class=error>${escape(error)}</p>`:""}<form method=post action="/auth/${setup?"setup":"login"}">${setup?'<label>One-time setup code<input name=code required autocomplete=off autocapitalize=none spellcheck=false maxlength=64></label>':""}<label>${setup?"Choose a password (15+ characters; spaces are fine)":"Owner password"}<input name=password type=password required maxlength=256 autocomplete="${setup?"new-password":"current-password"}"></label><button>${setup?"Create owner login":"Sign in"}</button></form></section>`);
@@ -222,7 +228,7 @@ function noteMap(p:string, notes:GraphNote[], edges:GraphEdge[], filter:string, 
   const setZoom=(n:number)=>graphUrl(p)+"&"+new URLSearchParams({zoom:String(n),...(filter?{q:filter}:{})});
   const controls=`<div class=toolbar><form method=get action=/graph class=row>${hidden("project",p)}${hidden("zoom",String(zoom))}<label>Filter notes<input name=q type=search value="${escape(filter)}" maxlength=100></label><button>Filter</button>${filter?`<a href="${escape(graphUrl(p))}">Clear filter</a>`:""}</form>
   <div class=row aria-label="Graph zoom">${[1,1.4,2].map(n=>`<a class=chip href="${escape(setZoom(n))}"${n===zoom?' aria-current="page"':""}>${Math.round(n*100)}%</a>`).join("")}</div></div>`;
-  const diagram=shown.length?`<div class=note-canvas tabindex=0 aria-label="Scrollable note graph"><svg class="note-svg" style="width:${Math.round(zoom*100)}%" viewBox="0 0 700 420" role="group" aria-label="Notes and their links"><g aria-hidden=true>${segments}</g>${nodes}</svg></div><p class=muted>Showing ${shown.length} of ${matches.length} matches. Tap a node to open its note.${matches.length>shown.length?" Filter to see more specific notes.":""}</p>`:'<p class=muted>No notes match this filter.</p>';
+  const diagram=shown.length?`<div class=note-canvas data-pkb-interactive-graph tabindex=0 aria-label="Scrollable note graph"><svg class="note-svg" style="width:${Math.round(zoom*100)}%" viewBox="0 0 700 420" role="group" aria-label="Notes and their links"><g aria-hidden=true>${segments}</g>${nodes}</svg></div><p class=muted>Showing ${shown.length} of ${matches.length} matches. Tap a node to open its note.${matches.length>shown.length?" Filter to see more specific notes.":""}</p>`:'<p class=muted>No notes match this filter.</p>';
   return `<section class=panel style="margin-top:18px"><h2>Note network</h2>${controls}${diagram}</section>`;
 }
 
@@ -265,7 +271,7 @@ async function graph(env: Env, url: URL) {
   return page("Project graph", `<p class=eyebrow>PKB / Cloudflare workspace</p><nav aria-label="Graph navigation"><a class=chip href="${escape(back)}">← Workspace</a></nav><h1>Project graph</h1><p class=muted>Tap a document to open it. The branches show where each document belongs.</p>
   <div class=map-root>${escape(name)}</div><div class=map-branches aria-label="Project document map">${columns}</div>
   ${noteMap(p,notes,edges,filter,zoom)}
-  <section class=panel style="margin-top:18px"><h2>Links between notes</h2><p class=muted>These arrows come from explicit wiki links in the shown notes (scanned up to their first 16,384 characters), not inferred dependencies.</p>${links.length?"<ul class=docs>"+links.join("")+"</ul>":'<p class=muted>No linked notes found in this view. Add a link like <code>[[note-path]]</code> in Markdown.</p>'}${links.length === 100 ? '<p class=muted>Showing the first 100 links.</p>' : ""}</section>`);
+  <section class=panel style="margin-top:18px"><h2>Links between notes</h2><p class=muted>These arrows come from explicit wiki links in the shown notes (scanned up to their first 16,384 characters), not inferred dependencies.</p>${links.length?"<ul class=docs>"+links.join("")+"</ul>":'<p class=muted>No linked notes found in this view. Add a link like <code>[[note-path]]</code> in Markdown.</p>'}${links.length === 100 ? '<p class=muted>Showing the first 100 links.</p>' : ""}</section>`,200,true);
 }
 
 
@@ -333,6 +339,18 @@ async function capturePage(env:Env,p:string) {
     ${results.length>20?"<p class=muted>Showing the oldest 20. Review them to see the next drafts.</p>":""}`);
 }
 
+const githubSyncUrl = (p:string) => "/github-sync?"+new URLSearchParams({project:p});
+async function githubSyncPage(env:Env,p:string) {
+  const syncConfigured = Boolean(env.PKB_GITHUB_REPOS?.trim());
+  const ready = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='pkb_github_commits'").first();
+  const rows = ready ? await listGitHubCommits(env.DB,p) : [];
+  const list = rows.map(row=>`<li><span class=muted>${escape(row.repository)} · ${escape(row.date.slice(0,10))}</span> · <a href="${escape(row.url)}" rel="noreferrer">${escape(row.sha.slice(0,10))}</a> · ${escape(row.subject)}</li>`).join("");
+  const empty = syncConfigured ? (ready ? "No synced commits in this project yet." : "The operator must apply the GitHub sync migration.") : "GitHub sync is off. Ask the operator to configure an explicit repo allowlist and a Worker Cron Trigger.";
+  return page("GitHub commits",`<p class=eyebrow>PKB / Project history</p><h1>GitHub commits</h1>
+    <nav><a class=chip href="${escape(workspaceUrl(p,"note"))}">Workspace</a></nav><p class=muted>Active project: ${escape(p)}. Recent synced commit metadata only; imported archives are unchanged.</p>
+    <section class=panel><h2>Recent synced commits</h2>${list?'<ul class=docs>'+list+'</ul>':'<p>'+empty+'</p>'}</section>`);
+}
+
 async function workspace(env:Env,url:URL) {
   const p=url.searchParams.get("project")??"personal", rawKind=url.searchParams.get("kind")??"note";
   if(!project(p)||!kind(rawKind))return respond("Invalid project or document type.",400);
@@ -358,7 +376,7 @@ async function workspace(env:Env,url:URL) {
   const next=data.next?workspaceUrl(p,k)+"&"+new URLSearchParams({after:data.next,...(q?{q}:{})}):"";
   const incoming = k==="note"&&doc ? await backlinks(env,p,doc.path) : null;
   const incomingPanel = incoming ? `<section class=panel style="margin-top:14px"><h2>Backlinks</h2>${incoming.matched.length?"<ul class=docs>"+incoming.matched.map(source=>`<li><a href="${escape(workspaceUrl(p,"note",source.path))}">${escape(source.path)}</a></li>`).join("")+"</ul>":"<p class=muted>No incoming note links found.</p>"}${incoming.partial?"<p class=muted>Some links may be omitted: this check scans up to 64 candidate notes and the first 32,768 characters of each.</p>":""}</section>`:"";
-  const body=`<p class=eyebrow>PKB / Cloudflare workspace</p><div class=row><h1>Command Center</h1><span class=spacer></span><form method=post action=/auth/logout><button>Sign out</button></form></div><p class=muted>Active project: ${escape(p)}</p>${projectCards?`<section class=projects aria-label="Project switcher"><p class=eyebrow>Switch project</p><nav>${projectCards}</nav></section>`:""}<nav aria-label="Project sections">${shortcuts}<a class=chip href="${escape(graphUrl(p))}">Project graph</a><a class=chip href="${escape(captureUrl(p))}">Capture inbox</a><a class=chip href="${escape(agentContextUrl(p))}">Agent context</a>${nav}</nav>
+  const body=`<p class=eyebrow>PKB / Cloudflare workspace</p><div class=row><h1>Command Center</h1><span class=spacer></span><form method=post action=/auth/logout><button>Sign out</button></form></div><p class=muted>Active project: ${escape(p)}</p>${projectCards?`<section class=projects aria-label="Project switcher"><p class=eyebrow>Switch project</p><nav>${projectCards}</nav></section>`:""}<nav aria-label="Project sections">${shortcuts}<a class=chip href="${escape(graphUrl(p))}">Project graph</a><a class=chip href="${escape(captureUrl(p))}">Capture inbox</a><a class=chip href="${escape(agentContextUrl(p))}">Agent context</a><a class=chip href="${escape(githubSyncUrl(p))}">GitHub commits</a>${nav}</nav>
 <div class=grid><section class=panel><form method=get action=/workspace>${hidden("kind",k)}<label>Open or create a project<input name=project value="${escape(p)}" required maxlength=64></label><button>Open project</button></form><hr>
 <h2>${q?"Project search results":kindName[k]+" ("+(count?.total??0)+")"}</h2><form method=get action=/workspace>${hidden("project",p)}${hidden("kind",k)}<label>Search project<input type=search name=q value="${escape(q)}" maxlength=120></label><button>Find</button></form><ul class=docs>${list.map(d=>`<li><a href="${escape(workspaceUrl(p,d.kind,d.path))}">${escape(title(d))}</a>${q?` <span class=muted>· ${kindName[d.kind]}</span>`:""}</li>`).join("")||(q?"<li>No matching documents in this project.</li>":"<li>No documents on this page.</li>")}</ul>${next?`<p><a href="${escape(next)}">Next page →</a></p>`:""}<a href="${escape(workspaceUrl(p,k))}">New ${k}</a></section>
 <section class=panel><h2>${doc?escape(title(doc)):"Create "+k}</h2>${doc?`<article class=reading aria-label="Read document">${markdownPreview(doc.markdown,p)}</article><details><summary>Edit Markdown</summary>`:""}${doc?`<p class=muted>Revision ${doc.revision} · <a href="/markdown?${escape(new URLSearchParams({project:p,kind:k,path:doc.path}).toString())}">Download Markdown</a></p>`:""}<form method=post action=/documents>${hidden("project",p)}${hidden("kind",k)}${hidden("revision",String(doc?.revision??0))}<label>Markdown path<input name=path required maxlength=240 value="${escape(doc?.path??"")}" placeholder="example.md"${doc?" readonly":""}></label><label>Markdown<textarea name=markdown>${escape(doc?.markdown??"")}</textarea></label><button>Save ${k}</button></form>${doc?"</details>":""}${doc&&doc.revision>1?`<p><a href="${escape(historyUrl(p,k,doc.path,doc.revision))}">Revision history</a></p>`:""}</section></div>
@@ -367,10 +385,15 @@ ${incomingPanel}${k==="note"&&!doc&&!q?`<section class=panel style="margin-top:1
 }
 
 export default {
+  async scheduled(_event:unknown,env:Env) {
+    const result = await syncGitHubCommits(env);
+    if(result.failures) console.warn("PKB GitHub sync reported failures", {repositories:result.repositories,failures:result.failures,pending:result.pending});
+  },
   async fetch(r:Request,env:Env) {
     try {
       const u=new URL(r.url);
       if(!env.PKB_ORIGIN || u.origin!==env.PKB_ORIGIN) return respond("Not found",404);
+      if(u.pathname==="/api/agent/capture")return await handleAgentIngest(r,env);
       if(r.method!=="GET" && r.method!=="POST")return respond("Method not allowed.",405);
       if(r.method==="POST"&&r.headers.get("Origin")!==env.PKB_ORIGIN)return json({error:"Request origin not allowed."},403);
       const db=env.DB, store=new D1MarkdownStore(db);
@@ -409,6 +432,11 @@ export default {
       }
       if(r.method==="GET"&&(u.pathname==="/"||u.pathname==="/workspace"))return await workspace(env,u);
       if(r.method==="GET"&&u.pathname==="/graph")return await graph(env,u);
+      if(r.method==="GET"&&u.pathname==="/assets/graph.js")return respond(GRAPH_INTERACTION_JS,200,{"Content-Type":"text/javascript; charset=utf-8"});
+      if(r.method==="GET"&&u.pathname==="/github-sync"){
+        const p=u.searchParams.get("project")??"personal";
+        return project(p)?await githubSyncPage(env,p):respond("Invalid project.",400);
+      }
 
 
       if(r.method==="GET" && (u.pathname==="/agent-context"||u.pathname==="/agent-context/export")) {

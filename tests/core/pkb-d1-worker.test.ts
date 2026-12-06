@@ -83,6 +83,8 @@ test("Project graph protects and groups documents and resolves only project-loca
   const locked=await run(get(route));
   assert.equal(locked.status,303);
   assert.equal(locked.headers.get("location"),"/login");
+  assert.equal((await run(get("/assets/graph.js"))).status,303);
+  assert.equal((await run(get("/github-sync?project=atlas"))).status,303);
   const signup=await run(post("/auth/setup",{code,password}));
   const cookie=signup.headers.get("set-cookie")?.split(";")[0];
   assert.ok(cookie);
@@ -99,9 +101,18 @@ test("Project graph protects and groups documents and resolves only project-loca
   await create("other","note","foreign.md","# Other project's private title");
   const workspace=await (await run(get("/workspace?project=atlas",cookie))).text();
   assert.match(workspace,/href="\/graph\?project=atlas">Project graph/);
+  assert.doesNotMatch(workspace,/assets\/graph.js/);
   const response=await run(get(route,cookie));
   assert.equal(response.status,200);
   assert.equal(response.headers.get("cache-control"),"no-store");
+  assert.match(response.headers.get("content-security-policy")??"",/script-src 'self'/);
+  const asset=await run(get("/assets/graph.js",cookie));
+  assert.equal(asset.status,200);
+  assert.match(asset.headers.get("content-type")??"",/javascript/);
+  assert.match(await asset.text(),/Zoom in/);
+  const history=await run(get("/github-sync?project=atlas",cookie));
+  assert.equal(history.status,200);
+  assert.match(await history.text(),/GitHub sync is off/);
   const html=await response.text();
   assert.match(html,/Atlas &lt;script&gt;Map&lt;\/script&gt;/);
   assert.doesNotMatch(html,/<script>Map/);
