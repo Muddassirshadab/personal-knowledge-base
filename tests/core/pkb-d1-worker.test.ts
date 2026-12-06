@@ -42,6 +42,15 @@ test("Worker protects notes, provisions a single owner, and persists private Mar
   const ui=await (await run(get(read,cookie))).text();
   assert.match(ui,/Local verification &lt;script&gt;test/);
   assert.doesNotMatch(ui,/<script>test/);
+  const welcome={project:"other",kind:"note",path:"start-here.md",revision:"0",markdown:"# Other Workspace\n- [Repository](https://github.com/example/repo)\n- [Not allowed](javascript:alert(1))\n- [[decisions|Decisions]]"};
+  assert.equal((await run(post("/documents",welcome,cookie))).status,303);
+  const switched=await (await run(get("/workspace?project=other&kind=note&path=start-here.md",cookie))).text();
+  assert.match(switched,/aria-label="Project switcher"/);
+  assert.match(switched,/Other Workspace/);
+  assert.match(switched,/href="https:\/\/github.com\/example\/repo"/);
+  assert.doesNotMatch(switched,/href="javascript:/i);
+  assert.match(switched,/path=decisions.md/);
+  assert.doesNotMatch(switched,/Local verification/);
   assert.equal((await run(post("/documents",d,cookie))).status,409);
   assert.equal((await run(post("/documents",{...d,revision:"1",markdown:"# Second"},cookie))).status,303);
   const exportFile=await run(get("/markdown?project=atlas&kind=note&path=review.md",cookie));

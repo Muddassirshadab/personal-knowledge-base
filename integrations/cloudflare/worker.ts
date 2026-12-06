@@ -81,7 +81,7 @@ async function form(r:Request) {
 }
 function page(title:string,body:string,status=200) {
   return respond(`<!doctype html><html lang="en"><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>${escape(title)} · PKB</title><style>
-:root{color-scheme:dark;--bg:#08111e;--card:#101d2f;--edge:#2b4357;--text:#f1f7ff;--muted:#b4c6d8;--link:#7fe5ca}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 78% 0,#123a40 0,transparent 35rem),var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}main{max-width:1120px;margin:auto;padding:clamp(18px,5vw,54px)}h1{font-size:clamp(32px,7vw,60px);letter-spacing:-.055em;margin:0}h2{font-size:1.15rem}p{margin:.5em 0}.eyebrow{color:var(--link);letter-spacing:.16em;font-size:.71rem;font-weight:750;text-transform:uppercase}.muted{color:var(--muted)}a{color:var(--link)}nav,.row,.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}nav{margin:20px 0}.chip,button{background:#183744;color:var(--text);text-decoration:none;padding:8px 12px;border:1px solid var(--edge);border-radius:10px;font:inherit}button{cursor:pointer}a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--link);outline-offset:3px}.grid{display:grid;grid-template-columns:minmax(180px,1fr) minmax(0,2fr);gap:14px}.panel{border:1px solid var(--edge);border-radius:18px;background:var(--card);padding:clamp(12px,3vw,22px);min-width:0}.login{max-width:480px;margin:12vh auto 0}label{display:grid;gap:5px;margin:.6em 0}input,textarea,select{background:#081522;color:var(--text);border:1px solid var(--edge);border-radius:8px;padding:9px;font:inherit;max-width:100%;width:100%}textarea{font-family:ui-monospace,monospace;min-height:13rem}ul{padding-left:20px}.docs li{padding:4px 0;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}.spacer{flex:1}.error{color:#ffb6a7}@media(max-width:680px){.grid{grid-template-columns:1fr}.login{margin-top:3vh}}
+:root{color-scheme:dark;--bg:#08111e;--card:#101d2f;--edge:#2b4357;--text:#f1f7ff;--muted:#b4c6d8;--link:#7fe5ca}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 78% 0,#123a40 0,transparent 35rem),var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}main{max-width:1120px;margin:auto;padding:clamp(18px,5vw,54px)}h1{font-size:clamp(32px,7vw,60px);letter-spacing:-.055em;margin:0}h2{font-size:1.15rem}p{margin:.5em 0}.eyebrow{color:var(--link);letter-spacing:.16em;font-size:.71rem;font-weight:750;text-transform:uppercase}.muted{color:var(--muted)}a{color:var(--link)}nav,.row,.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}nav{margin:20px 0}.chip,button{background:#183744;color:var(--text);text-decoration:none;padding:8px 12px;border:1px solid var(--edge);border-radius:10px;font:inherit}button{cursor:pointer}a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--link);outline-offset:3px}.grid{display:grid;grid-template-columns:minmax(180px,1fr) minmax(0,2fr);gap:14px}.panel{border:1px solid var(--edge);border-radius:18px;background:var(--card);padding:clamp(12px,3vw,22px);min-width:0}.login{max-width:480px;margin:12vh auto 0}label{display:grid;gap:5px;margin:.6em 0}input,textarea,select{background:#081522;color:var(--text);border:1px solid var(--edge);border-radius:8px;padding:9px;font:inherit;max-width:100%;width:100%}textarea{font-family:ui-monospace,monospace;min-height:13rem}ul{padding-left:20px}.docs li{padding:4px 0;overflow-wrap:anywhere} .projects{background:#102433;padding:12px;border:1px solid var(--edge);border-radius:14px;margin:15px 0}.projects nav{margin:7px 0 0}.chip[aria-current=page]{border-color:var(--link);background:#235052}.reading{overflow-wrap:anywhere;margin:14px 0}.reading h3,.reading h4{margin:1em 0 .2em}.reading .line{margin:4px 0}.reading li{margin-bottom:4px}details summary{cursor:pointer;color:var(--link);margin:10px 0}code{font-family:monospace;color:#a8eadb}pre{white-space:pre-wrap;overflow-wrap:anywhere}.spacer{flex:1}.error{color:#ffb6a7}@media(max-width:680px){.grid{grid-template-columns:1fr}.login{margin-top:3vh}}
 </style></head><body><main>${body}</main></body></html>`,status,{"Content-Type":"text/html; charset=utf-8"});
 }
 function loginPage(setup:boolean, error="") {
@@ -104,6 +104,48 @@ function linkList(project:string, docs:Document[]) {
   }
   return groups.size?`<ul>${[...groups].map(([a,bs])=>`<li><a href="${escape(workspaceUrl(project,"note",a))}">${escape(a)}</a> → ${bs.map(b=>`<a href="${escape(workspaceUrl(project,"note",b))}">${escape(b)}</a>`).join(", ")}</li>`).join("")}</ul>`:"<p class=muted>No links found on this page. Use [[note-path]] in Markdown.</p>";
 }
+function inlineMarkdown(line: string, p: string) {
+  const patterns = /\[\[([^\]\n]{1,240})\]\]|\[([^\]\n]{1,180})\]\((https:\/\/[^\s)<>]{1,500})\)|`([^`\n]{1,220})`|\*\*([^*\n]{1,220})\*\*/g;
+  let output = "", end = 0;
+  for (const match of line.matchAll(patterns)) {
+    output += escape(line.slice(end, match.index));
+    end = (match.index ?? 0) + match[0].length;
+    if (match[1]) {
+      const [target, label] = match[1].split("|");
+      const key = target.endsWith(".md") ? target : target + ".md";
+      output += `<a href="${escape(workspaceUrl(p,"note",key))}">${escape(label || target)}</a>`;
+    } else if (match[2]) {
+      try {
+        const url = new URL(match[3]);
+        output += url.protocol === "https:" && !url.username && !url.password
+          ? `<a href="${escape(url.href)}" rel="noreferrer">${escape(match[2])}</a>` : escape(match[0]);
+      } catch { output += escape(match[0]); }
+    } else if (match[4]) output += "<code>" + escape(match[4]) + "</code>";
+    else output += "<strong>" + escape(match[5]) + "</strong>";
+  }
+  return output + escape(line.slice(end));
+}
+
+function markdownPreview(value: string, p: string) {
+  const out: string[] = [];
+  let list = false;
+  for (const line of value.slice(0, 65000).split(/\r?\n/)) {
+    const bullet = /^[-*] (.*)$/.exec(line);
+    if (bullet) {
+      if (!list) { out.push("<ul>"); list = true; }
+      out.push("<li>" + inlineMarkdown(bullet[1], p) + "</li>");
+    } else {
+      if (list) { out.push("</ul>"); list = false; }
+      const heading = /^#{1,6} (.*)$/.exec(line);
+      if (heading) out.push("<h3>" + inlineMarkdown(heading[1], p) + "</h3>");
+      else if (line.trim()) out.push('<p class="line">' + inlineMarkdown(line, p) + "</p>");
+    }
+  }
+  if (list) out.push("</ul>");
+  if (value.length > 65000) out.push('<p class="muted">Preview shortened. Download Markdown to read the rest.</p>');
+  return out.join("");
+}
+
 async function workspace(env:Env,url:URL) {
   const p=url.searchParams.get("project")??"personal", rawKind=url.searchParams.get("kind")??"note";
   if(!project(p)||!kind(rawKind))return respond("Invalid project or document type.",400);
@@ -114,12 +156,21 @@ async function workspace(env:Env,url:URL) {
   if(selected&&!doc)return respond("Document not found.",404);
   const list=q?data.documents.filter(d=>[d.path,d.markdown].some(x=>x.toLowerCase().includes(q.toLowerCase()))):data.documents;
   const count=await env.DB.prepare("SELECT count(*) AS total FROM pkb_documents WHERE project=? AND kind=?").bind(p,k).first<{total:number}>();
+  const {results: known} = await env.DB.prepare("SELECT project, MAX(CASE WHEN kind='note' AND path='start-here.md' THEN substr(markdown,1,140) ELSE NULL END) AS welcome FROM pkb_documents GROUP BY project ORDER BY project LIMIT 60").all<{project:string;welcome:string|null}>();
+  const projectCards = known.filter(x=>project(x.project)).map(x=>{
+    const label = x.welcome?.match(/^# ([^\r\n]+)/)?.[1] ?? x.project;
+    const link = x.welcome ? workspaceUrl(x.project,"note","start-here.md") : workspaceUrl(x.project,"note");
+    return `<a class=chip href="${escape(link)}"${x.project===p?' aria-current=page':""}>${escape(label)}</a>`;
+  }).join("");
+  const shortcuts = known.find(x=>x.project===p)?.welcome ?
+    `<a class=chip href="${escape(workspaceUrl(p,"note","start-here.md"))}">Start here</a>` : "";
+
   const nav=(Object.keys(kindName) as DocumentKind[]).map(t=>`<a class=chip href="${escape(workspaceUrl(p,t))}"${t===k?' aria-current=page':""}>${kindName[t]}</a>`).join("");
   const next=data.next?workspaceUrl(p,k)+"&"+new URLSearchParams({after:data.next,...(q?{q}:{})}):"";
-  const body=`<p class=eyebrow>PKB / Cloudflare workspace</p><div class=row><h1>Command Center</h1><span class=spacer></span><form method=post action=/auth/logout><button>Sign out</button></form></div><p class=muted>Markdown vault on D1 · project ${escape(p)}</p><nav>${nav}</nav>
-<div class=grid><section class=panel><form method=get action=/workspace>${hidden("kind",k)}<label>Project slug<input name=project value="${escape(p)}" required maxlength=64></label><button>Open project</button></form><hr>
+  const body=`<p class=eyebrow>PKB / Cloudflare workspace</p><div class=row><h1>Command Center</h1><span class=spacer></span><form method=post action=/auth/logout><button>Sign out</button></form></div><p class=muted>Active project: ${escape(p)}</p>${projectCards?`<section class=projects aria-label="Project switcher"><p class=eyebrow>Switch project</p><nav>${projectCards}</nav></section>`:""}<nav aria-label="Project sections">${shortcuts}${nav}</nav>
+<div class=grid><section class=panel><form method=get action=/workspace>${hidden("kind",k)}<label>Open or create a project<input name=project value="${escape(p)}" required maxlength=64></label><button>Open project</button></form><hr>
 <h2>${kindName[k]} (${count?.total??0})</h2><form method=get action=/workspace>${hidden("project",p)}${hidden("kind",k)}<label>Find on this page<input type=search name=q value="${escape(q)}" maxlength=120></label><button>Find</button></form><ul class=docs>${list.map(d=>`<li><a href="${escape(workspaceUrl(p,k,d.path))}">${escape(title(d))}</a></li>`).join("")||"<li>No documents on this page.</li>"}</ul>${next?`<p><a href="${escape(next)}">Next page →</a></p>`:""}<a href="${escape(workspaceUrl(p,k))}">New ${k}</a></section>
-<section class=panel><h2>${doc?escape(title(doc)):"Create "+k}</h2>${doc?`<p class=muted>Revision ${doc.revision} · <a href="/markdown?${escape(new URLSearchParams({project:p,kind:k,path:doc.path}).toString())}">Download Markdown</a></p>`:""}<form method=post action=/documents>${hidden("project",p)}${hidden("kind",k)}${hidden("revision",String(doc?.revision??0))}<label>Markdown path<input name=path required maxlength=240 value="${escape(doc?.path??"")}" placeholder="example.md"${doc?" readonly":""}></label><label>Markdown<textarea name=markdown>${escape(doc?.markdown??"")}</textarea></label><button>Save ${k}</button></form>${doc&&doc.revision>1?`<p><a href="/revision?${escape(new URLSearchParams({project:p,kind:k,path:doc.path,revision:String(doc.revision-1)}).toString())}">View previous revision</a></p>`:""}</section></div>
+<section class=panel><h2>${doc?escape(title(doc)):"Create "+k}</h2>${doc?`<article class=reading aria-label="Read document">${markdownPreview(doc.markdown,p)}</article><details><summary>Edit Markdown</summary>`:""}${doc?`<p class=muted>Revision ${doc.revision} · <a href="/markdown?${escape(new URLSearchParams({project:p,kind:k,path:doc.path}).toString())}">Download Markdown</a></p>`:""}<form method=post action=/documents>${hidden("project",p)}${hidden("kind",k)}${hidden("revision",String(doc?.revision??0))}<label>Markdown path<input name=path required maxlength=240 value="${escape(doc?.path??"")}" placeholder="example.md"${doc?" readonly":""}></label><label>Markdown<textarea name=markdown>${escape(doc?.markdown??"")}</textarea></label><button>Save ${k}</button></form>${doc?"</details>":""}${doc&&doc.revision>1?`<p><a href="/revision?${escape(new URLSearchParams({project:p,kind:k,path:doc.path,revision:String(doc.revision-1)}).toString())}">View previous revision</a></p>`:""}</section></div>
 ${k==="note"?`<section class=panel style="margin-top:14px"><h2>Note relationships on this page</h2>${linkList(p,data.documents)}</section>`:""}`;
   return page("Workspace",body);
 }
