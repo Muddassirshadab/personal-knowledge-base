@@ -95,12 +95,54 @@ function workspaceUrl(project:string,kind:DocumentKind,doc?:string) {
 }
 const hidden = (name:string,value:string) => `<input type=hidden name="${name}" value="${escape(value)}">`;
 function title(doc:Document) {return doc.markdown.match(/^#\s+(.+)$/m)?.[1].slice(0,100)??doc.path;}
+// Portable vault links are project-root relative. Heading and alias suffixes
+// affect display, not document identity; path casing is preserved.
+function wikiTarget(raw: string) {
+  const [ref, label] = raw.split("|", 2);
+  const target = ref.split("#", 1)[0].trim().replace(/^\//, "");
+  if (!target || /[\\:\u0000-\u001f\u007f]/.test(target) ||
+      target.split("/").some(part => !part || part.startsWith(".") || part !== part.trim())) return null;
+  const path = target.endsWith(".md") ? target : target + ".md";
+  if (path.length > 240) return null;
+  return {path, label: label?.trim() || target};
+}
+function wikiLinks(markdown: string) {
+  const targets = new Set<string>();
+  let fence = "";
+  for (const line of markdown.split(/\r?\n/)) {
+    const marker = /^\s{0,3}(\x60{3,}|~{3,})(.*)$/.exec(line);
+    if (marker) {
+      if (!fence) fence = marker[1];
+      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = "";
+      continue;
+    }
+    if (fence || /^(?: {4}|\t)/.test(line)) continue;
+    const visible = line.replace(/(\x60+).*?\1/g, "").replace(/\\\[\[/g, "");
+    for (const match of visible.matchAll(/\[\[([^\]\n]{1,240})\]\]/g)) {
+      const target = wikiTarget(match[1]);
+      if (target) targets.add(target.path);
+    }
+  }
+  return targets;
+}
+async function backlinks(env: Env, p: string, selected: string) {
+  // Bounded until a durable project link index is available. Match the literal
+  // stem in SQL before transferring Markdown; confirm actual wiki syntax here.
+  const stem = selected.slice(0, -3);
+  const {results} = await env.DB.prepare(
+    "SELECT path, substr(markdown,1,32768) AS markdown, length(markdown)>32768 AS clipped FROM pkb_documents "+
+    "WHERE project=? AND kind='note' AND path<>? AND instr(markdown,'[[')>0 AND instr(markdown,?)>0 ORDER BY path LIMIT 65"
+  ).bind(p,selected,stem).all<{path:string;markdown:string;clipped:number}>();
+  const matched = results.slice(0,64).filter(doc => wikiLinks(doc.markdown).has(selected));
+  const partial = results.length > 64 || results.some(doc => doc.clipped);
+  return {matched,partial};
+}
+
 function linkList(project:string, docs:Document[]) {
-  const clean=(s:string)=>s.replace(/\.md$/i,"").replace(/^\//,"").toLowerCase();
-  const known=new Map(docs.map(n=>[clean(n.path),n.path]));
+  const known=new Set(docs.map(n=>n.path));
   const groups=new Map<string,string[]>();
   for(const d of docs) {
-    const targets=[...new Set([...d.markdown.matchAll(/\[\[([^\]\n]{1,240})\]\]/g)].map(m=>known.get(clean(m[1].split(/[|#]/)[0]))).filter((x):x is string=>Boolean(x)&&x!==d.path))];
+    const targets=[...wikiLinks(d.markdown)].filter(path=>known.has(path)&&path!==d.path);
     if(targets.length) groups.set(d.path,targets);
   }
   return groups.size?`<ul>${[...groups].map(([a,bs])=>`<li><a href="${escape(workspaceUrl(project,"note",a))}">${escape(a)}</a> → ${bs.map(b=>`<a href="${escape(workspaceUrl(project,"note",b))}">${escape(b)}</a>`).join(", ")}</li>`).join("")}</ul>`:"<p class=muted>No links found on this page. Use [[note-path]] in Markdown.</p>";
@@ -112,9 +154,8 @@ function inlineMarkdown(line: string, p: string) {
     output += escape(line.slice(end, match.index));
     end = (match.index ?? 0) + match[0].length;
     if (match[1]) {
-      const [target, label] = match[1].split("|");
-      const key = target.endsWith(".md") ? target : target + ".md";
-      output += `<a href="${escape(workspaceUrl(p,"note",key))}">${escape(label || target)}</a>`;
+      const target = wikiTarget(match[1]);
+      output += target ? `<a href="${escape(workspaceUrl(p,"note",target.path))}">${escape(target.label)}</a>` : escape(match[0]);
     } else if (match[2]) {
       try {
         const url = new URL(match[3]);
@@ -164,19 +205,16 @@ async function graph(env: Env, url: URL) {
   const welcome = notes.find(d => d.path === "start-here.md");
   const name = welcome?.markdown.match(/^# ([^\r\n]+)/)?.[1].slice(0,100) ?? p;
   const back = workspaceUrl(p,"note",welcome?.path);
-  const normalize = (s:string) => s.trim().replace(/^\//,"").replace(/\.md$/i,"");
-  const byPath = new Map(notes.map(d => [normalize(d.path),d]));
+  const byPath = new Map(notes.map(d => [d.path,d]));
   const docLink = (d:Pick<Document,"kind"|"path"|"markdown">) => {
     const label = d.markdown.match(/^#\s+(.+)$/m)?.[1].slice(0,100) ?? d.path;
     return '<a href="' + escape(workspaceUrl(p,d.kind,d.path)) + '">' + escape(label) + '</a>';
   };
   const links: string[] = [];
   outer: for (const note of notes) {
-    const targets = new Set<string>();
-    for (const match of note.markdown.matchAll(/\[\[([^\]\n]{1,240})\]\]/g)) {
-      const target = byPath.get(normalize(match[1].split(/[|#]/)[0]));
-      if (target && target.path !== note.path && !targets.has(target.path)) {
-        targets.add(target.path);
+    for (const path of wikiLinks(note.markdown)) {
+      const target = byPath.get(path);
+      if (target && target.path !== note.path) {
         links.push("<li>"+docLink(note)+' <span aria-label="links to">→</span> '+docLink(target)+"</li>");
         if (links.length === 100) break outer;
       }
@@ -209,11 +247,13 @@ async function workspace(env:Env,url:URL) {
 
   const nav=(Object.keys(kindName) as DocumentKind[]).map(t=>`<a class=chip href="${escape(workspaceUrl(p,t))}"${t===k?' aria-current=page':""}>${kindName[t]}</a>`).join("");
   const next=data.next?workspaceUrl(p,k)+"&"+new URLSearchParams({after:data.next,...(q?{q}:{})}):"";
+  const incoming = k==="note"&&doc ? await backlinks(env,p,doc.path) : null;
+  const incomingPanel = incoming ? `<section class=panel style="margin-top:14px"><h2>Backlinks</h2>${incoming.matched.length?"<ul class=docs>"+incoming.matched.map(source=>`<li><a href="${escape(workspaceUrl(p,"note",source.path))}">${escape(source.path)}</a></li>`).join("")+"</ul>":"<p class=muted>No incoming note links found.</p>"}${incoming.partial?"<p class=muted>Some links may be omitted: this check scans up to 64 candidate notes and the first 32,768 characters of each.</p>":""}</section>`:"";
   const body=`<p class=eyebrow>PKB / Cloudflare workspace</p><div class=row><h1>Command Center</h1><span class=spacer></span><form method=post action=/auth/logout><button>Sign out</button></form></div><p class=muted>Active project: ${escape(p)}</p>${projectCards?`<section class=projects aria-label="Project switcher"><p class=eyebrow>Switch project</p><nav>${projectCards}</nav></section>`:""}<nav aria-label="Project sections">${shortcuts}<a class=chip href="${escape(graphUrl(p))}">Project graph</a>${nav}</nav>
 <div class=grid><section class=panel><form method=get action=/workspace>${hidden("kind",k)}<label>Open or create a project<input name=project value="${escape(p)}" required maxlength=64></label><button>Open project</button></form><hr>
 <h2>${kindName[k]} (${count?.total??0})</h2><form method=get action=/workspace>${hidden("project",p)}${hidden("kind",k)}<label>Find on this page<input type=search name=q value="${escape(q)}" maxlength=120></label><button>Find</button></form><ul class=docs>${list.map(d=>`<li><a href="${escape(workspaceUrl(p,k,d.path))}">${escape(title(d))}</a></li>`).join("")||"<li>No documents on this page.</li>"}</ul>${next?`<p><a href="${escape(next)}">Next page →</a></p>`:""}<a href="${escape(workspaceUrl(p,k))}">New ${k}</a></section>
 <section class=panel><h2>${doc?escape(title(doc)):"Create "+k}</h2>${doc?`<article class=reading aria-label="Read document">${markdownPreview(doc.markdown,p)}</article><details><summary>Edit Markdown</summary>`:""}${doc?`<p class=muted>Revision ${doc.revision} · <a href="/markdown?${escape(new URLSearchParams({project:p,kind:k,path:doc.path}).toString())}">Download Markdown</a></p>`:""}<form method=post action=/documents>${hidden("project",p)}${hidden("kind",k)}${hidden("revision",String(doc?.revision??0))}<label>Markdown path<input name=path required maxlength=240 value="${escape(doc?.path??"")}" placeholder="example.md"${doc?" readonly":""}></label><label>Markdown<textarea name=markdown>${escape(doc?.markdown??"")}</textarea></label><button>Save ${k}</button></form>${doc?"</details>":""}${doc&&doc.revision>1?`<p><a href="/revision?${escape(new URLSearchParams({project:p,kind:k,path:doc.path,revision:String(doc.revision-1)}).toString())}">View previous revision</a></p>`:""}</section></div>
-${k==="note"?`<section class=panel style="margin-top:14px"><h2>Note relationships on this page</h2>${linkList(p,data.documents)}</section>`:""}`;
+${incomingPanel}${k==="note"&&!doc?`<section class=panel style="margin-top:14px"><h2>Note relationships on this page</h2>${linkList(p,data.documents)}</section>`:""}`;
   return page("Workspace",body);
 }
 

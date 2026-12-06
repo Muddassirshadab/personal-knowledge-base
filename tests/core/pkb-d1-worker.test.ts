@@ -85,6 +85,8 @@ test("Project graph protects and groups documents and resolves only project-loca
   for(let i=0;i<12;i++)await create("atlas","note","archive-"+i+".md","# Archive "+i);
   await create("atlas","note","start-here.md","# Atlas <script>Map</script>\n[[status|Status]] [[status#heading]] [[foreign]]");
   await create("atlas","note","status.md","# Ship checklist");
+  await create("atlas","note","example.md","# Example\n~~~md\n[[status]]\n~~~\n\`[[status]]\`");
+  await create("other","note","must-not-leak.md","# Other source\n[[status]]");
   await create("atlas","memory","handoff.md","# Handoff");
   await create("atlas","soul","role.md","# Editor Soul");
   await create("other","note","foreign.md","# Other project's private title");
@@ -101,5 +103,13 @@ test("Project graph protects and groups documents and resolves only project-loca
   assert.match(html,/kind=soul&amp;path=role.md">Editor Soul/);
   assert.equal((html.match(/aria-label="links to"/g)??[]).length,1);
   assert.doesNotMatch(html,/foreign|Other project/);
+  const note = await (await run(get("/workspace?project=atlas&path=status.md",cookie))).text();
+  const incoming = note.match(/<h2>Backlinks<\/h2>(.*?)<\/section>/)?.[1];
+  assert.ok(incoming);
+  assert.match(incoming,/path=start-here.md/);
+  assert.doesNotMatch(incoming,/must-not-leak|example\.md/);
+  const draft = await (await run(get("/workspace?project=atlas&path=start-here.md",cookie))).text();
+  assert.match(draft,/path=status.md">Status<\/a>/);
+  assert.doesNotMatch(draft,/status%23heading\.md/);
   assert.equal((await run(get("/graph?project=../other",cookie))).status,400);
 });
