@@ -7,7 +7,7 @@ import { kbRoot } from "../paths";
 
 export const projectId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/, "Use a project slug (lowercase letters, digits, hyphens).");
 export const memoryKind = z.enum(["memory", "decision", "correction", "workflow", "handoff"]);
-export const memorySource = z.enum(["manual", "claude", "codex", "opencode", "mcp"]);
+export const memorySource = z.enum(["manual", "claude", "codex", "opencode", "mcp", "consolidator"]);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const text = (max: number) => z.string().trim().min(1).max(max);
 const inputSchema = z.object({
@@ -24,7 +24,12 @@ const recordSchema = inputSchema.extend({
 });
 export type MemoryInput = z.input<typeof inputSchema>;
 export type MemoryRecord = z.infer<typeof recordSchema>;
-type ContextOptions = { query?: string; limit?: number; maxChars?: number; reviewedOnly?: boolean; includeFullBodies?: boolean };
+type Embedder = (value: string) => Promise<Float32Array>;
+type ContextOptions = {
+  query?: string; limit?: number; maxChars?: number; reviewedOnly?: boolean; includeFullBodies?: boolean;
+  semantic?: boolean; embedder?: Embedder; excludeConsolidated?: boolean;
+};
+
 const WORKSPACE = ".pkb-intelligence";
 
 /** Refuse common recognizable secret forms; never rely on this to catch every secret. */
@@ -163,7 +168,7 @@ export async function getProjectContext(project: string, options: ContextOptions
   const maxChars = z.number().int().min(256).max(16000).parse(options.maxChars ?? 4000);
   const query = z.string().max(500).parse(options.query ?? "");
   const directory = await memoryDir([project], false);
-  if (!directory) return { project, summary: "", items: [] as MemoryRecord[] };
+  if (!directory) return { project, summary: "", items: [] as MemoryRecord[], searchMode: "lexical" as const };
   const filenames = (await fs.readdir(directory, { withFileTypes: true }))
     .filter((entry) => entry.isFile() && /^[a-f0-9]{64}\.md$/.test(entry.name));
   const records: MemoryRecord[] = [];
@@ -175,19 +180,47 @@ export async function getProjectContext(project: string, options: ContextOptions
   const terms = words(query);
   const now = Date.now();
   const ranked = records
-    .filter((record) => !superseded.has(record.id) && (!options.reviewedOnly || record.status === "reviewed"))
+    .filter((record) => !superseded.has(record.id) && (!options.reviewedOnly || record.status === "reviewed") &&
+      (!options.excludeConsolidated || record.source !== "consolidator"))
     .map((record) => {
       const title = new Set(words([record.title, ...record.tags].join(" ")));
       const body = new Set(words(record.body));
       const relevance = terms.reduce((score, term) => score + (title.has(term) ? 3 : body.has(term) ? 1 : 0), 0);
       const ageDays = Math.max(0, now - Date.parse(record.createdAt)) / 86_400_000;
       return { record, relevance, score: relevance * 20 + record.importance + (record.kind === "handoff" ? 3 : 0) + 4 / (1 + ageDays / 20) };
-    }).filter(({ relevance }) => !terms.length || relevance > 0)
-    .sort((a, b) => b.score - a.score || b.record.createdAt.localeCompare(a.record.createdAt) || a.record.id.localeCompare(b.record.id));
+    }).sort(rankByScore);
+  let searchMode: "lexical" | "hybrid" | "lexical-fallback" = "lexical";
+  let selected = ranked.filter(({ relevance }) => !terms.length || relevance > 0);
+  if (options.semantic && terms.length && ranked.length) {
+    if (process.env.KB_SEMANTIC === "off" && !options.embedder) searchMode = "lexical-fallback";
+    else {
+      try {
+        const embed = options.embedder ?? (await import("../embeddings")).embedText;
+        const vector = await embed(query);
+        if (!vector.length) throw new Error("Invalid semantic vector.");
+        const semantic = [];
+        // Rank at most 24 candidates. No network inference, persistent vectors,
+        // or unbounded model calls when selecting a small context window.
+        for (const candidate of ranked.slice(0, 24)) {
+          const { record, relevance, score } = candidate;
+          const document = await embed([record.title, ...record.tags, record.body.slice(0, 1400)].join("\n"));
+          const confidence = similarity(vector, document);
+          if (confidence >= 0.24 || relevance > 0) {
+            semantic.push({ ...candidate, score: score - relevance * 17 + Math.max(confidence, 0) * 35 });
+          }
+        }
+        const handled = new Set(semantic.map(({ record }) => record.id));
+        selected = [...semantic.sort(rankByScore), ...selected.filter(({ record }) => !handled.has(record.id))];
+        searchMode = "hybrid";
+      } catch {
+        searchMode = "lexical-fallback";
+      }
+    }
+  }
   const items: MemoryRecord[] = [];
   const blocks: string[] = [];
   let remaining = maxChars;
-  for (const { record } of ranked) {
+  for (const { record } of selected) {
     if (items.length >= limit || remaining < 96) break;
     const label = "[" + record.status + " / " + record.kind + " / " + record.source + "] " + record.title + "\n";
     if (label.length + 28 > remaining) continue;
@@ -198,5 +231,28 @@ export async function getProjectContext(project: string, options: ContextOptions
     remaining -= section.length + 2;
     blocks.push(section);
   }
-  return { project, summary: blocks.join("\n\n"), items };
+  return { project, summary: blocks.join("\n\n"), items, searchMode };
+}
+
+function rankByScore(a: { score: number; record: MemoryRecord }, b: { score: number; record: MemoryRecord }) {
+  return b.score - a.score || b.record.createdAt.localeCompare(a.record.createdAt) || a.record.id.localeCompare(b.record.id);
+}
+
+function similarity(a: Float32Array, b: Float32Array) {
+  if (a.length !== b.length) throw new Error("Mismatched semantic vectors.");
+  let dot = 0, aa = 0, bb = 0;
+  for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; aa += a[i] ** 2; bb += b[i] ** 2; }
+  return aa && bb ? dot / Math.sqrt(aa * bb) : 0;
+}
+
+export async function consolidateMemory(project: string, save = false) {
+  const context = await getProjectContext(project, { reviewedOnly: true, maxChars: 5500, limit: 8, excludeConsolidated: true });
+  if (context.items.length < 2) throw new Error("Review at least two source memories before consolidating.");
+  const body = "Extractive consolidation proposal. Verify facts against the linked source IDs. Originals are retained.\n\n" + context.summary;
+  const evidence = context.items.map(({ id }) => "memory:" + id);
+  const draft = save ? await remember({
+    project: context.project, title: "Project memory consolidation", body, kind: "memory",
+    source: "consolidator", tags: ["consolidation"], evidence,
+  }) : null;
+  return { body, evidence, draft };
 }

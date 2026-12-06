@@ -44,6 +44,7 @@ export default async function IntelligencePage({ searchParams }: { searchParams:
       <header className={styles.hero}>
         <span className={styles.eyebrow}>LOCAL INTELLIGENCE</span>
         <h1>Soul Studio</h1>
+        <Link className={styles.secondary} href="/intelligence/relationships">Browse relationships</Link>
         <p>Shape how an agent works, then inspect the project context it can pick up in a later session.</p>
       </header>
       <div className={styles.workspace}>

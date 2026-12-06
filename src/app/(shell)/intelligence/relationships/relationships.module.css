@@ -1,0 +1,35 @@
+.studio { max-width: 86rem; min-width: 0; width: 100%; margin-inline: auto; padding: clamp(1rem, 3vw, 2.6rem); color: var(--foreground); }
+.header, .panel { border: 1px solid var(--border); border-radius: 1.25rem; padding: clamp(1rem, 3vw, 2rem); background: var(--card); }
+.header { background: radial-gradient(ellipse at 88% -10%, color-mix(in srgb, #6bb8a4 28%, transparent), transparent 55%), var(--card); }
+.back { display: inline-block; margin-bottom: 1rem; }
+.eyebrow { font-size: .72rem; font-weight: 750; letter-spacing: .13em; }
+.header h1 { font-size: clamp(2rem, 6vw, 4.1rem); letter-spacing: -.056em; font-weight: 700; line-height: 1.06; margin-block: .45rem .6rem; }
+.header p { max-width: 65ch; }
+.header p:not(.eyebrow), .note, .connections small, .empty { color: var(--muted-foreground); line-height: 1.5; }
+.filter { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem; margin-top: 1rem; }
+.filter select, .filter button { border: 1px solid var(--border); background: var(--background); border-radius: .6rem; padding: .42rem .7rem; max-width: 100%; }
+.filter button { cursor: pointer; font-weight: 650; }
+.studio :is(button, select, a):focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+.studio a { text-decoration: underline; text-underline-offset: .22em; }
+.panel { margin-top: 1rem; }
+.panel h2 { font-weight: 700; font-size: 1.4rem; overflow-wrap: anywhere; }
+.panel h3 { font-weight: 650; font-size: 1rem; margin-block: 1rem .45rem; }
+.diagram { margin-top: .85rem; border: 1px solid var(--border); border-radius: .85rem; background-image: radial-gradient(var(--border) 1px, transparent 1px); background-size: 13px 13px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 660px; height: auto; color: var(--foreground); }
+.lane, .node text { text-anchor: middle; fill: currentColor; }
+.lane { opacity: .76; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
+.node rect { fill: var(--card); stroke: var(--border); }
+.node[data-kind="project"] rect { fill: var(--accent); stroke: var(--ring); }
+.node[data-kind="agent"] rect { fill: var(--secondary); }
+.node text { font-size: 12px; font-weight: 660; }
+.edge { fill: none; stroke: var(--muted-foreground); stroke-width: 1.1px; opacity: .72; }
+.edge[data-inheritance] { stroke-dasharray: 4 3; }
+.arrow { fill: var(--muted-foreground); }
+.connections { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: .55rem; padding: 0; list-style: none; }
+.connections li { border: 1px solid var(--border); padding: .55rem .75rem; border-radius: .65rem; overflow-wrap: anywhere; }
+.connections li small { display: block; margin-top: .2rem; }
+.verb { color: var(--muted-foreground); font-size: .84em; }
+.empty { margin-top: .8rem; }
+@media (max-width: 600px) {
+  .diagram { display: none; }
+}

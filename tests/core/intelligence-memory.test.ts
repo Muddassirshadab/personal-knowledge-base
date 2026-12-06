@@ -3,7 +3,7 @@ import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { getProjectContext, listProjects, remember, reviewMemory } from "../../src/core/intelligence/memory";
+import { consolidateMemory, getProjectContext, listProjects, remember, reviewMemory } from "../../src/core/intelligence/memory";
 import { getHandoffContext, runHandoffHook, summarizeTurn } from "../../src/core/intelligence/handoff";
 import { saveSoul } from "../../src/core/intelligence/souls";
 
@@ -73,4 +73,34 @@ test("does not traverse symlinked project storage", async (t) => {
   await remember({ project: "alpha", kind: "memory", title: "Title", body: "Body" });
   await symlink(path.join(root, ".pkb-intelligence", "memory", "alpha"), path.join(root, ".pkb-intelligence", "memory", "beta"), "junction");
   await assert.rejects(remember({ project: "beta", kind: "memory", title: "Title", body: "Body" }), /Invalid intelligence storage/);
+});
+
+test("optional semantic retrieval can find non-keyword memory without widening the project", async (t) => {
+  await fixture(t);
+  await remember({ project: "atlas", kind: "decision", title: "Keyboard", body: "Focus rings." });
+  await remember({ project: "elsewhere", kind: "decision", title: "Accessibility", body: "Do not mix projects." });
+  const embedder = async () => Float32Array.of(1, 0);
+  const literal = await getProjectContext("atlas", { query: "accessibility" });
+  assert.equal(literal.items.length, 0);
+  const semantic = await getProjectContext("atlas", { query: "accessibility", semantic: true, embedder });
+  assert.equal(semantic.searchMode, "hybrid");
+  assert.deepEqual(semantic.items.map(({ project, title }) => ({ project, title })), [{ project: "atlas", title: "Keyboard" }]);
+  const fallback = await getProjectContext("atlas", {
+    query: "focus", semantic: true, embedder: async () => { throw new Error("offline"); },
+  });
+  assert.equal(fallback.searchMode, "lexical-fallback");
+  assert.equal(fallback.items.length, 1);
+});
+
+test("consolidation creates a traceable draft without replacing reviewed originals", async (t) => {
+  await fixture(t);
+  await remember({ project: "atlas", kind: "decision", title: "One", body: "Initial decision." });
+  await remember({ project: "atlas", kind: "correction", title: "Two", body: "Refined decision." });
+  const preview = await consolidateMemory("atlas");
+  assert.equal(preview.draft, null);
+  assert.equal(preview.evidence.length, 2);
+  const saved = await consolidateMemory("atlas", true);
+  assert.equal(saved.draft?.status, "draft");
+  assert.equal((await getProjectContext("atlas", { reviewedOnly: true })).items.length, 2);
+  assert.equal((await getProjectContext("atlas")).items.length, 3);
 });

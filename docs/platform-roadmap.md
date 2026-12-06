@@ -5,14 +5,14 @@ Keep Markdown as the source of truth; indexes are rebuildable. Core, CLI, local 
 ## Baseline audit
 
 - The fork derives from [MIT-licensed PKB](https://github.com/devjarus/personal-knowledge-base/blob/main/LICENSE). Preserve its notice and existing storage, CLI, and MCP behavior.
-- The app already indexes resolved wiki and Markdown links, shows backlinks and broken links, and has opt-in S3 sync. MCP uses local stdio. The [current architecture](../ARCHITECTURE.md) has no auth. Do not expose the existing web UI or its write routes to the public internet.
+- The app already indexes resolved wiki and Markdown links, shows backlinks and broken links, and has opt-in S3 sync. MCP uses local stdio. The original architecture had no auth. The optional owner gate is described in the [VPS setup](vps.md); do not expose the web UI without HTTPS and access controls.
 - [Logseq's fork](https://github.com/Muddassirshadab/logseq/blob/master/LICENSE.md) is AGPLv3; its [graph implementation](https://github.com/Muddassirshadab/logseq/blob/master/src/main/frontend/extensions/graph/pixi.cljs) is an interaction reference only. No Logseq code is copied.
 - The [SEED MCP connector](https://github.com/AbhiWisdom/seed-protocol-mcp) documents opt-in sync and session history; the linked hosted implementation and its license were not verified. Reimplement relevant ideas independently, with no default transcript upload.
 - An SVG view is sufficient for a bounded, keyboard-accessible first release and introduces no graph-renderer dependency. Keep the renderer separate from the index. Before raising the render limits, profile real vaults and compare Canvas/WebGL (including Sigma.js). [GSAP](https://gsap.com/community/standard-license/) is separately licensed and kept as a package dependency. It animates workspace and inspector panels, not node simulation, and is skipped under reduced motion.
 
 ## Implemented in the local Intelligence slice
 
-[Setup and limits](intelligence.md): project-scoped Markdown records, local ranked retrieval, extractive draft handoffs, append-only review history, project-pinned MCP tools, and versioned Soul profiles with non-expanding inheritance and import/export. Claude Code and Codex lifecycle adapters are opt-in. OpenCode uses local MCP; no native lifecycle adapter has been shipped. The capabilities below that are not described in the setup guide remain planned.
+[Setup and limits](intelligence.md): project-scoped Markdown records, local ranked retrieval, extractive draft handoffs, append-only review history, project-pinned MCP tools, and versioned Soul profiles with non-expanding inheritance and import/export. Claude Code and Codex lifecycle adapters are opt-in. OpenCode V1 has an opt-in stop adapter; V2 uses local MCP. Optional authenticated browser access and encrypted S3 snapshots are implemented; neither is configured or deployed automatically. The capabilities below that are not described in the setup guide remain planned.
 
 ## Phases and release gates
 

@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import { agentSource, getHandoffContext, runHandoffHook } from "../core/intelligence/handoff";
-import { getProjectContext, listProjects, memoryKind, remember, reviewMemory } from "../core/intelligence/memory";
+import { consolidateMemory, getProjectContext, listProjects, memoryKind, remember, reviewMemory } from "../core/intelligence/memory";
 
 async function input(maxBytes: number) {
   const chunks: Buffer[] = [];
@@ -20,12 +20,21 @@ const json = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 
 export function registerIntelligenceCommands(program: Command) {
   const intelligence = program.command("intelligence").description("Local project memory, Souls and agent handoff");
+  intelligence.command("sync").option("--dry-run", "preview changes without writing")
+    .description("Merge encrypted intelligence snapshots through configured S3 storage")
+    .action(async (options: { dryRun?: boolean }) => {
+      const { syncConfiguredIntelligence } = await import("../core/intelligence/sync");
+      json(await syncConfiguredIntelligence(options.dryRun));
+    });
   intelligence.command("projects").description("List projects with memory").action(async () => json(await listProjects()));
+  intelligence.command("consolidate").argument("<project>").option("--save", "store a reviewable draft rather than only previewing it")
+    .action(async (project: string, options: { save?: boolean }) => json(await consolidateMemory(project, options.save)));
   intelligence.command("context").argument("<project>").option("--query <text>").option("--reviewed", "omit unreviewed drafts")
+    .option("--semantic", "opt in to bounded local semantic ranking")
     .option("--soul <id>", "render bounded hook context for the selected Soul")
-    .action(async (project: string, options: { query?: string; reviewed?: boolean; soul?: string }) => {
+    .action(async (project: string, options: { query?: string; reviewed?: boolean; semantic?: boolean; soul?: string }) => {
       if (options.soul) console.log(await getHandoffContext(project, options.soul));
-      else json(await getProjectContext(project, { query: options.query, reviewedOnly: options.reviewed }));
+      else json(await getProjectContext(project, { query: options.query, reviewedOnly: options.reviewed, semantic: options.semantic }));
     });
   intelligence.command("remember").argument("<project>").argument("<title>")
     .option("--kind <kind>", "memory, decision, correction, workflow or handoff", "memory")

@@ -1,7 +1,7 @@
 # Architecture
 
 Plain-markdown personal KB with four transports on a single filesystem core. No
-database. No server state. No auth.
+database required. Local use starts without an owner gate; VPS operators can enable the optional single-owner session middleware. It is not tenant isolation or remote MCP. See [VPS setup](docs/vps.md).
 
 ## Invariant
 
