@@ -14,11 +14,11 @@ interface TopBarProps {
 
 export function TopBar({ breadcrumb }: TopBarProps) {
   return (
-    <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b bg-background/80 backdrop-blur px-4">
+    <header className="sticky top-0 z-20 flex h-14 items-center gap-1 overflow-x-auto border-b bg-background/80 px-2 backdrop-blur sm:gap-2 sm:px-4">
       <SidebarTrigger aria-label="Toggle sidebar" />
-      <Separator orientation="vertical" className="h-4" />
+      <Separator orientation="vertical" className="hidden h-4 sm:block" />
       {breadcrumb && <div className="flex items-center gap-2">{breadcrumb}</div>}
-      <KbRootBadge />
+      <div className="hidden sm:block"><KbRootBadge /></div>
       <div className="flex-1" />
       <Button asChild size="sm" variant="default">
         <Link href="/notes/new">New note</Link>

@@ -19,6 +19,8 @@ import {
 } from "../core/fs";
 import { searchNotes } from "../core/search";
 import { sync } from "../core/sync";
+import { getProjectContext, memoryKind, projectId, remember } from "../core/intelligence/memory";
+import { getHandoffContext } from "../core/intelligence/handoff";
 
 const server = new McpServer(
   {
@@ -186,6 +188,37 @@ server.registerTool(
     }
   },
 );
+
+// New tools are opt-in and pinned to one project by the operator. Existing note
+// tools remain vault-wide, so use a distinct KB_ROOT for an untrusted client.
+const intelligenceProject = process.env.KB_PROJECT;
+if (intelligenceProject) {
+  const project = projectId.parse(intelligenceProject);
+  server.registerTool("pkb_project_context", {
+    description: "Get bounded reviewed reference memory for this server's configured project.",
+    inputSchema: { query: z.string().max(500).optional() },
+  }, async ({ query }) => {
+    try { return jsonResult(await getProjectContext(project, { query, reviewedOnly: true })); }
+    catch (error) { return errorResult(error); }
+  });
+  server.registerTool("pkb_soul_context", {
+    description: "Get an explicitly selected local Soul and reviewed memory for this server's project.",
+    inputSchema: { id: z.string().max(64) },
+  }, async ({ id }) => {
+    try { return jsonResult(await getHandoffContext(project, id)); }
+    catch (error) { return errorResult(error); }
+  });
+  server.registerTool("pkb_remember", {
+    description: "Propose a project memory. Agent proposals stay drafts until a person reviews them.",
+    inputSchema: {
+      kind: memoryKind, title: z.string().max(180), body: z.string().max(6400),
+      evidence: z.array(z.string().max(240)).max(8).optional(),
+    },
+  }, async (input) => {
+    try { return jsonResult(await remember({ ...input, project, source: "mcp" })); }
+    catch (error) { return errorResult(error); }
+  });
+}
 
 async function main() {
   const transport = new StdioServerTransport();

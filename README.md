@@ -26,6 +26,10 @@ with `git`, and let agents work on them via MCP — all at the same time.
 - **Plain markdown on disk.** No database, no lock-in. `cat`/`grep`/`git`/`rsync` keep working.
 - **Semantic search, local.** Embeddings via [`@huggingface/transformers`](https://huggingface.co/docs/transformers.js) run in-process; vectors live next to your notes as JSONL sidecar (`.kb-index/`). Search is hybrid keyword + cosine (`score = 0.4·fts + 0.6·cosine`). Disable with `KB_SEMANTIC=off`.
 - **Wiki-link graph.** `[[note-name]]` resolves to backlinks; `/stats` surfaces orphans and broken links; `kb backlinks` / `kb orphans` expose the same from the CLI.
+- **Graph Studio.** Open `/graph` for a visual map of resolved note links, folder and text filtering, and an inspectable local neighborhood. The display limits each filtered view to 180 nodes and 1,500 links; the rest of your notes are still searchable by narrowing the view.
+- **Skill Library.** Open `/skills` for reusable Markdown playbooks. Add `type: skill` to any note’s frontmatter to list it here. The default vault includes three starters in [`kb/skills/`](kb/skills/); copy them into your vault if you set `KB_ROOT`. Skills are read on demand and do not run automatically.
+- **Local Intelligence.** Create versioned Souls and keep project-scoped Markdown memory. Review agent handoffs in the app; enable local CLI/MCP and opt-in lifecycle hooks with the [setup guide](docs/intelligence.md).
+- **Private hosting and Intelligence sync.** Optional single-owner browser login and encrypted S3 snapshots for Intelligence records. See the [VPS setup guide](docs/vps.md) before exposing an instance.
 - **Auto-organize.** `kb organize` clusters notes into topical folders using embeddings, with a naming chain (Ollama → Flan-T5-small → TF-IDF). Preview → apply → undo via a ledger.
 - **Cluster summaries (`learn`).** `kb learn` generates per-folder `_summary.md` files from cluster contents. Ollama-first, extractive fallback. Idempotent and reversible.
 - **MCP server.** Seven tools (`list_notes`, `read_note`, `write_note`, `delete_note`, `search_notes`, `sync_kb`, `get_tree`) so Claude / Cursor / any MCP client can work on the KB directly.
@@ -252,3 +256,5 @@ three different transports for the same operations.
 - [CHANGELOG.md](./CHANGELOG.md) — release history
 - [AGENTS.md](./AGENTS.md) — architecture, invariants, coding rules
 - [LICENSE](./LICENSE) — MIT
+
+See the [platform roadmap](docs/platform-roadmap.md) for experimental work and release gates.
