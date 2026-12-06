@@ -30,7 +30,9 @@ const kindName: Record<DocumentKind, string> = {note:"Notes",memory:"Memory",sou
 const headers = {
   "Cache-Control":"no-store",
   "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
-  "X-Content-Type-Options":"nosniff", "X-Frame-Options":"DENY", "Referrer-Policy":"no-referrer",
+  // With no-referrer, browsers can send Origin: null on same-origin form POSTs.
+  // Keep same-origin forms working without leaking a referrer across sites.
+  "X-Content-Type-Options":"nosniff", "X-Frame-Options":"DENY", "Referrer-Policy":"same-origin",
 };
 function respond(body: BodyInit | null, status = 200, extra: Record<string,string> = {}) {
   return new Response(body, {status, headers:{...headers,...extra}});

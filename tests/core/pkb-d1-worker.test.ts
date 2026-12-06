@@ -24,6 +24,8 @@ test("Worker protects notes, provisions a single owner, and persists private Mar
   const {sqlite,env}=fixture();t.after(()=>sqlite.close());const run=(r:Request)=>worker.fetch(r,env);
   assert.deepEqual(await (await run(get("/api/health"))).json(),{ok:true,app:"pkb",storage:"d1"});
   assert.equal((await run(get("/workspace"))).headers.get("location"),"/login");
+  assert.equal((await run(get("/login"))).headers.get("Referrer-Policy"),"same-origin");
+  assert.equal((await run(post("/auth/setup",{code,password},undefined,"null"))).status,403);
   const d={project:"atlas",kind:"note",path:"review.md",markdown:"# Local verification <script>test</script>",revision:"0"};
   assert.equal((await run(post("/documents",d))).status,401);
   assert.match(await (await run(post("/auth/setup",{code:"z".repeat(48),password}))).text(),/Invalid setup code/);
