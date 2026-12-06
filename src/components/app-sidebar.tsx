@@ -4,9 +4,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Activity,
+  BookOpen,
   FolderInput,
   FolderTree,
   Lightbulb,
+  Network,
   Settings,
   Wand2,
 } from "lucide-react";
@@ -44,6 +46,22 @@ export function AppSidebar() {
         <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild tooltip="Graph Studio" isActive={pathname === "/graph"}>
+                  <Link href="/graph" className="gap-2">
+                    <Network className="h-4 w-4 shrink-0 text-muted-foreground" />
+                    <span>Graph Studio</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild tooltip="Skill Library" isActive={pathname === "/skills"}>
+                  <Link href="/skills" className="gap-2">
+                    <BookOpen className="h-4 w-4 shrink-0 text-muted-foreground" />
+                    <span>Skills</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
               <SidebarMenuItem>
                 <SidebarMenuButton
                   asChild
