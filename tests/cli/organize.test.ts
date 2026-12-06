@@ -2,7 +2,7 @@
  * organize.test.ts — Integration tests for the `kb organize` CLI subcommand.
  *
  * Tests exercise the real call chain via child_process.execFile against
- * `src/cli/index.ts` using tsx as the runner. Each test gets a fresh tmpdir
+ * `bin/kb.mjs`, the installed launcher. Each test gets a fresh tmpdir
  * KB fixture with a synthetic embedding sidecar.
  *
  * Tests:
@@ -37,8 +37,7 @@ const execFileAsync = promisify(execFile);
 // populate import.meta.dirname, so we derive __dirname from the URL manually.
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgRoot = path.resolve(__dirname, "../..");
-const tsxBin = path.join(pkgRoot, "node_modules", "tsx", "dist", "cli.mjs");
-const cliEntry = path.join(pkgRoot, "src", "cli", "index.ts");
+const cliEntry = path.join(pkgRoot, "bin", "kb.mjs");
 
 // ---------------------------------------------------------------------------
 // Test fixture helpers
@@ -53,7 +52,7 @@ async function runOrganize(
   try {
     const { stdout, stderr } = await execFileAsync(
       process.execPath,
-      [tsxBin, cliEntry, "organize", ...args],
+      [cliEntry, "organize", ...args],
       {
         env: { ...process.env, KB_ROOT: kbRoot, ...env },
         cwd: pkgRoot,

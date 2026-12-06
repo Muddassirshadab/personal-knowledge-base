@@ -55,6 +55,14 @@ export function AppSidebar() {
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
+                <SidebarMenuButton asChild tooltip="Intelligence Studio" isActive={pathname === "/intelligence"}>
+                  <Link href="/intelligence" className="gap-2">
+                    <Lightbulb className="h-4 w-4 shrink-0 text-muted-foreground" />
+                    <span>Intelligence</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
                 <SidebarMenuButton asChild tooltip="Skill Library" isActive={pathname === "/skills"}>
                   <Link href="/skills" className="gap-2">
                     <BookOpen className="h-4 w-4 shrink-0 text-muted-foreground" />

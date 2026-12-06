@@ -35,6 +35,7 @@ import { readFileSync as _readFileSync, existsSync as _existsSync } from "node:f
 }
 
 import { Command } from "commander";
+import { registerIntelligenceCommands } from "./intelligence";
 import { spawn, spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
@@ -1822,6 +1823,8 @@ program
       }
     },
   );
+
+registerIntelligenceCommands(program);
 
 program.parseAsync(process.argv).catch((e) => {
   fail(e instanceof Error ? e.message : String(e));

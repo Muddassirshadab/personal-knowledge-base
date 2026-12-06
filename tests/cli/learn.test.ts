@@ -2,7 +2,7 @@
  * learn.test.ts — Integration tests for the `kb learn` CLI subcommand.
  *
  * Tests exercise the real call chain via child_process.execFile against
- * `src/cli/index.ts` using tsx as the runner. Each test gets a fresh tmpdir
+ * `bin/kb.mjs`, the installed launcher. Each test gets a fresh tmpdir
  * KB fixture with synthetic notes seeded into a cluster folder.
  *
  * Tests:
@@ -35,8 +35,7 @@ const execFileAsync = promisify(execFile);
 // populate import.meta.dirname, so we derive __dirname from the URL manually.
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgRoot = path.resolve(__dirname, "../..");
-const tsxBin = path.join(pkgRoot, "node_modules", "tsx", "dist", "cli.mjs");
-const cliEntry = path.join(pkgRoot, "src", "cli", "index.ts");
+const cliEntry = path.join(pkgRoot, "bin", "kb.mjs");
 
 // ---------------------------------------------------------------------------
 // Test fixture helpers
@@ -51,7 +50,7 @@ async function runLearn(
   try {
     const { stdout, stderr } = await execFileAsync(
       process.execPath,
-      [tsxBin, cliEntry, "learn", ...args],
+      [cliEntry, "learn", ...args],
       {
         env: { ...process.env, KB_ROOT: kbRoot, ...env },
         cwd: pkgRoot,

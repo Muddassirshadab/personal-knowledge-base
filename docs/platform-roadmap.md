@@ -10,6 +10,10 @@ Keep Markdown as the source of truth; indexes are rebuildable. Core, CLI, local 
 - The [SEED MCP connector](https://github.com/AbhiWisdom/seed-protocol-mcp) documents opt-in sync and session history; the linked hosted implementation and its license were not verified. Reimplement relevant ideas independently, with no default transcript upload.
 - An SVG view is sufficient for a bounded, keyboard-accessible first release and introduces no graph-renderer dependency. Keep the renderer separate from the index. Before raising the render limits, profile real vaults and compare Canvas/WebGL (including Sigma.js). [GSAP](https://gsap.com/community/standard-license/) is separately licensed and kept as a package dependency. It animates workspace and inspector panels, not node simulation, and is skipped under reduced motion.
 
+## Implemented in the local Intelligence slice
+
+[Setup and limits](intelligence.md): project-scoped Markdown records, local ranked retrieval, extractive draft handoffs, append-only review history, project-pinned MCP tools, and versioned Soul profiles with non-expanding inheritance and import/export. Claude Code and Codex lifecycle adapters are opt-in. OpenCode uses local MCP; no native lifecycle adapter has been shipped. The capabilities below that are not described in the setup guide remain planned.
+
 ## Phases and release gates
 
 1. **Graph Studio:** ship real global and local note graphs, filtering, inspection and note navigation; verify empty/large vaults, focus, keyboard, mobile, and both themes. Save a visual comparison. Add multi-graph views only as the underlying data sources land.
