@@ -67,3 +67,39 @@ test("expired or unconfigured setup is closed and other origins are rejected",as
   assert.equal((await worker.fetch(post("/auth/setup",{code,password}),env)).status,403);
   assert.equal((await worker.fetch(new Request("https://another.example.test/api/health"),env)).status,404);
 });
+
+test("Project graph protects and groups documents and resolves only project-local wiki links", async t => {
+  const {sqlite,env}=fixture();
+  t.after(()=>sqlite.close());
+  const run=(r:Request)=>worker.fetch(r,env);
+  const route="/graph?project=atlas";
+  const locked=await run(get(route));
+  assert.equal(locked.status,303);
+  assert.equal(locked.headers.get("location"),"/login");
+  const signup=await run(post("/auth/setup",{code,password}));
+  const cookie=signup.headers.get("set-cookie")?.split(";")[0];
+  assert.ok(cookie);
+  const create=async (project:string,kind:string,path:string,markdown:string)=>{
+    assert.equal((await run(post("/documents",{project,kind,path,markdown,revision:"0"},cookie))).status,303);
+  };
+  for(let i=0;i<12;i++)await create("atlas","note","archive-"+i+".md","# Archive "+i);
+  await create("atlas","note","start-here.md","# Atlas <script>Map</script>\n[[status|Status]] [[status#heading]] [[foreign]]");
+  await create("atlas","note","status.md","# Ship checklist");
+  await create("atlas","memory","handoff.md","# Handoff");
+  await create("atlas","soul","role.md","# Editor Soul");
+  await create("other","note","foreign.md","# Other project's private title");
+  const workspace=await (await run(get("/workspace?project=atlas",cookie))).text();
+  assert.match(workspace,/href="\/graph\?project=atlas">Project graph/);
+  const response=await run(get(route,cookie));
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get("cache-control"),"no-store");
+  const html=await response.text();
+  assert.match(html,/Atlas &lt;script&gt;Map&lt;\/script&gt;/);
+  assert.doesNotMatch(html,/<script>Map/);
+  assert.match(html,/kind=note&amp;path=status.md">Ship checklist/);
+  assert.match(html,/kind=memory&amp;path=handoff.md">Handoff/);
+  assert.match(html,/kind=soul&amp;path=role.md">Editor Soul/);
+  assert.equal((html.match(/aria-label="links to"/g)??[]).length,1);
+  assert.doesNotMatch(html,/foreign|Other project/);
+  assert.equal((await run(get("/graph?project=../other",cookie))).status,400);
+});
