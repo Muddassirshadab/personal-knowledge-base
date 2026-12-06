@@ -83,6 +83,7 @@ function page(title:string,body:string,status=200) {
   return respond(`<!doctype html><html lang="en"><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>${escape(title)} · PKB</title><style>
 :root{color-scheme:dark;--bg:#08111e;--card:#101d2f;--edge:#2b4357;--text:#f1f7ff;--muted:#b4c6d8;--link:#7fe5ca}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 78% 0,#123a40 0,transparent 35rem),var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}main{max-width:1120px;margin:auto;padding:clamp(18px,5vw,54px)}h1{font-size:clamp(32px,7vw,60px);letter-spacing:-.055em;margin:0}h2{font-size:1.15rem}p{margin:.5em 0}.eyebrow{color:var(--link);letter-spacing:.16em;font-size:.71rem;font-weight:750;text-transform:uppercase}.muted{color:var(--muted)}a{color:var(--link)}nav,.row,.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}nav{margin:20px 0}.chip,button{background:#183744;color:var(--text);text-decoration:none;padding:8px 12px;border:1px solid var(--edge);border-radius:10px;font:inherit}button{cursor:pointer}a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--link);outline-offset:3px}.grid{display:grid;grid-template-columns:minmax(180px,1fr) minmax(0,2fr);gap:14px}.panel{border:1px solid var(--edge);border-radius:18px;background:var(--card);padding:clamp(12px,3vw,22px);min-width:0}.login{max-width:480px;margin:12vh auto 0}label{display:grid;gap:5px;margin:.6em 0}input,textarea,select{background:#081522;color:var(--text);border:1px solid var(--edge);border-radius:8px;padding:9px;font:inherit;max-width:100%;width:100%}textarea{font-family:ui-monospace,monospace;min-height:13rem}ul{padding-left:20px}.docs li{padding:4px 0;overflow-wrap:anywhere} .projects{background:#102433;padding:12px;border:1px solid var(--edge);border-radius:14px;margin:15px 0}.projects nav{margin:7px 0 0}.chip[aria-current=page]{border-color:var(--link);background:#235052}.reading{overflow-wrap:anywhere;margin:14px 0}.reading h3,.reading h4{margin:1em 0 .2em}.reading .line{margin:4px 0}.reading li{margin-bottom:4px}details summary{cursor:pointer;color:var(--link);margin:10px 0}code{font-family:monospace;color:#a8eadb}pre{white-space:pre-wrap;overflow-wrap:anywhere}.spacer{flex:1}.error{color:#ffb6a7}@media(max-width:680px){.grid{grid-template-columns:1fr}.login{margin-top:3vh}}
 .map-root{margin:22px auto 0;text-align:center;width:fit-content;max-width:100%;overflow-wrap:anywhere;padding:10px 20px;border:1px solid var(--link);border-radius:14px;background:#123439;font-weight:750}.map-branches{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding-top:28px}.map-branches:before{content:"";position:absolute;left:16%;right:16%;top:14px;height:1px;background:var(--edge)}.map-branches:after{content:"";position:absolute;left:50%;top:0;height:14px;border-left:1px solid var(--edge)}.map-group{position:relative}.map-group:before{content:"";position:absolute;left:50%;top:-14px;height:13px;border-left:1px solid var(--edge)}.map-group h2{margin:0 0 9px;display:flex;justify-content:space-between;gap:8px}.map-docs{list-style:none;padding-left:10px;border-left:1px solid var(--edge);max-height:52vh;overflow:auto;margin:0}.map-docs li+li{margin-top:5px}.map-docs a{display:block;overflow-wrap:anywhere;padding:9px 8px;background:#0c1828;border-radius:7px;text-decoration:none;min-height:44px}.map-group.memory a{color:#a5d5ff}.map-group.soul a{color:#e6c4ff}@media(max-width:680px){.map-root{margin-left:0}.map-branches{grid-template-columns:1fr;padding-left:15px;padding-top:14px;border-left:1px solid var(--edge)}.map-branches:before,.map-branches:after{display:none}.map-group:before{left:-16px;top:24px;width:15px;height:0;border-left:0;border-top:1px solid var(--edge)}.map-docs{max-height:45vh}}
+.note-canvas{overflow:auto;max-width:100%;border:1px solid var(--edge);border-radius:14px;background:#081422;margin-top:12px}.note-svg{display:block;min-width:510px;height:auto;max-width:none}.note-svg line{stroke:#70a9b3;stroke-width:1.2;opacity:.64}.note-svg circle{fill:#204357;stroke:var(--link);stroke-width:1.5}.note-svg text{font:13px system-ui;fill:var(--text);paint-order:stroke;stroke:#081422;stroke-width:4px;stroke-linejoin:round}.note-svg a:focus circle,.note-svg a:hover circle{fill:#3b786e;stroke-width:3}
 </style></head><body><main>${body}</main></body></html>`,status,{"Content-Type":"text/html; charset=utf-8"});
 }
 function loginPage(setup:boolean, error="") {
@@ -94,7 +95,7 @@ function workspaceUrl(project:string,kind:DocumentKind,doc?:string) {
   const q=new URLSearchParams({project,kind}); if(doc)q.set("path",doc); return "/workspace?"+q;
 }
 const hidden = (name:string,value:string) => `<input type=hidden name="${name}" value="${escape(value)}">`;
-function title(doc:Document) {return doc.markdown.match(/^#\s+(.+)$/m)?.[1].slice(0,100)??doc.path;}
+function title(doc:Pick<Document,"path"|"markdown">) {return doc.markdown.match(/^#\s+(.+)$/m)?.[1].slice(0,100)??doc.path;}
 // Portable vault links are project-root relative. Heading and alias suffixes
 // affect display, not document identity; path casing is preserved.
 function wikiTarget(raw: string) {
@@ -190,6 +191,40 @@ function markdownPreview(value: string, p: string) {
 
 function graphUrl(p: string) { return "/graph?" + new URLSearchParams({project:p}); }
 
+
+type GraphNote = Pick<Document,"path"|"markdown">;
+type GraphEdge = { source:string; target:string };
+function noteMap(p:string, notes:GraphNote[], edges:GraphEdge[], filter:string, zoom:number) {
+  const find = filter.toLowerCase();
+  const matches=notes.filter(n=>!find || (n.path+" "+title(n)).toLowerCase().includes(find));
+  const candidates=new Set(matches.map(n=>n.path));
+  const visibleLinks=edges.filter(e=>candidates.has(e.source)&&candidates.has(e.target));
+  const linked=new Set(visibleLinks.flatMap(e=>[e.source,e.target]));
+  const shown=[...matches.filter(n=>linked.has(n.path)),...matches.filter(n=>!linked.has(n.path))].slice(0,22);
+  const points=new Map(shown.map((d,i)=>{
+    const a=i*2*Math.PI/shown.length-Math.PI/2;
+    const deg=shown.length===1 ? {x:350,y:214} :
+      {x:Math.round(350+255*Math.cos(a)),y:Math.round(208+147*Math.sin(a))};
+    return [d.path,deg];
+  }));
+  const segments=visibleLinks.flatMap(({source,target})=>{
+    const a=points.get(source), b=points.get(target);
+    return a&&b ? [`<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>`] : [];
+  }).join("");
+  const nodes=shown.map(n=>{
+    const xy=points.get(n.path)!;
+    const label=title(n);
+    const short=Array.from(label);
+    const caption=short.length>20?short.slice(0,19).join("")+"…":label;
+    return `<a href="${escape(workspaceUrl(p,"note",n.path))}" aria-label="${escape(label)}" transform="translate(${xy.x} ${xy.y})"><title>${escape(label)}</title><circle r="17"/><text y="31" text-anchor="middle">${escape(caption)}</text></a>`;
+  }).join("");
+  const setZoom=(n:number)=>graphUrl(p)+"&"+new URLSearchParams({zoom:String(n),...(filter?{q:filter}:{})});
+  const controls=`<div class=toolbar><form method=get action=/graph class=row>${hidden("project",p)}${hidden("zoom",String(zoom))}<label>Filter notes<input name=q type=search value="${escape(filter)}" maxlength=100></label><button>Filter</button>${filter?`<a href="${escape(graphUrl(p))}">Clear filter</a>`:""}</form>
+  <div class=row aria-label="Graph zoom">${[1,1.4,2].map(n=>`<a class=chip href="${escape(setZoom(n))}"${n===zoom?' aria-current="page"':""}>${Math.round(n*100)}%</a>`).join("")}</div></div>`;
+  const diagram=shown.length?`<div class=note-canvas tabindex=0 aria-label="Scrollable note graph"><svg class="note-svg" style="width:${Math.round(zoom*100)}%" viewBox="0 0 700 420" role="group" aria-label="Notes and their links"><g aria-hidden=true>${segments}</g>${nodes}</svg></div><p class=muted>Showing ${shown.length} of ${matches.length} matches. Tap a node to open its note.${matches.length>shown.length?" Filter to see more specific notes.":""}</p>`:'<p class=muted>No notes match this filter.</p>';
+  return `<section class=panel style="margin-top:18px"><h2>Note network</h2>${controls}${diagram}</section>`;
+}
+
 async function graph(env: Env, url: URL) {
   const p = url.searchParams.get("project") ?? "personal";
   if (!project(p)) return respond("Invalid project.", 400);
@@ -211,18 +246,24 @@ async function graph(env: Env, url: URL) {
     return '<a href="' + escape(workspaceUrl(p,d.kind,d.path)) + '">' + escape(label) + '</a>';
   };
   const links: string[] = [];
+  const edges: GraphEdge[] = [];
   outer: for (const note of notes) {
     for (const path of wikiLinks(note.markdown)) {
       const target = byPath.get(path);
       if (target && target.path !== note.path) {
+        edges.push({source:note.path,target:target.path});
         links.push("<li>"+docLink(note)+' <span aria-label="links to">→</span> '+docLink(target)+"</li>");
         if (links.length === 100) break outer;
       }
     }
   }
+  const filter=(url.searchParams.get("q")??"").trim().slice(0,100);
+  const askedZoom=Number(url.searchParams.get("zoom"));
+  const zoom=askedZoom===1.4||askedZoom===2?askedZoom:1;
   const columns = groups.map(({k,docs,total}) => `<section class="panel map-group ${k}"><h2><a href="${escape(workspaceUrl(p,k))}">${kindName[k]}</a> <span class=muted>${total}</span></h2>${docs.length ? '<ul class=map-docs>'+docs.map(d=>"<li>"+docLink(d)+"</li>").join("")+"</ul>" : '<p class=muted>No documents yet.</p>'}${total>docs.length ? '<p class=muted>Showing the first 80. Open this section for the rest.</p>' : ""}</section>`).join("");
   return page("Project graph", `<p class=eyebrow>PKB / Cloudflare workspace</p><nav aria-label="Graph navigation"><a class=chip href="${escape(back)}">← Workspace</a></nav><h1>Project graph</h1><p class=muted>Tap a document to open it. The branches show where each document belongs.</p>
   <div class=map-root>${escape(name)}</div><div class=map-branches aria-label="Project document map">${columns}</div>
+  ${noteMap(p,notes,edges,filter,zoom)}
   <section class=panel style="margin-top:18px"><h2>Links between notes</h2><p class=muted>These arrows come from explicit wiki links in the shown notes (scanned up to their first 16,384 characters), not inferred dependencies.</p>${links.length?"<ul class=docs>"+links.join("")+"</ul>":'<p class=muted>No linked notes found in this view. Add a link like <code>[[note-path]]</code> in Markdown.</p>'}${links.length === 100 ? '<p class=muted>Showing the first 100 links.</p>' : ""}</section>`);
 }
 

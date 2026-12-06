@@ -111,5 +111,13 @@ test("Project graph protects and groups documents and resolves only project-loca
   const draft = await (await run(get("/workspace?project=atlas&path=start-here.md",cookie))).text();
   assert.match(draft,/path=status.md">Status<\/a>/);
   assert.doesNotMatch(draft,/status%23heading\.md/);
+  assert.match(html,/<svg class="note-svg"/);
+  assert.match(html,/<line x1=/);
+  const filtered = await (await run(get("/graph?project=atlas&q=ship&zoom=2",cookie))).text();
+  const svg = filtered.match(/<svg class="note-svg"[\s\S]*?<\/svg>/)?.[0];
+  assert.ok(svg);
+  assert.match(svg,/width:200%/);
+  assert.match(svg,/path=status.md/);
+  assert.doesNotMatch(svg,/path=start-here.md|<line x1=/);
   assert.equal((await run(get("/graph?project=../other",cookie))).status,400);
 });
